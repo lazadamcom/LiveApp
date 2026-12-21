@@ -29,12 +29,15 @@ public class WebRTCManager {
     private VideoSource videoSource;
     private VideoTrack videoTrack;
     private PeerConnection peerConnection;
+
     private SignalingListener signalingListener;
 
     private final List<IceCandidate> pendingRemoteCandidates =
             new ArrayList<>();
 
-    private boolean remoteDescriptionSet = false;
+    private volatile boolean remoteDescriptionSet = false;
+    private volatile boolean stopping = false;
+    private boolean projectionStopped = false;
 
     public void setSignalingListener(SignalingListener listener) {
         signalingListener = listener;
@@ -42,110 +45,134 @@ public class WebRTCManager {
 
     public void startCapture(Context context, Intent permissionData) {
 
+        stopping = false;
+        projectionStopped = false;
+        remoteDescriptionSet = false;
+
         Context appContext = context.getApplicationContext();
 
-        PeerConnectionFactory.initialize(
-                PeerConnectionFactory.InitializationOptions
-                        .builder(appContext)
-                        .createInitializationOptions()
-        );
+        try {
+            PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions
+                            .builder(appContext)
+                            .createInitializationOptions()
+            );
 
-        eglBase = EglBase.create();
+            eglBase = EglBase.create();
 
-        factory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(
-                        new DefaultVideoEncoderFactory(
-                                eglBase.getEglBaseContext(),
-                                true,
-                                true
-                        )
-                )
-                .setVideoDecoderFactory(
-                        new DefaultVideoDecoderFactory(
-                                eglBase.getEglBaseContext()
-                        )
-                )
-                .createPeerConnectionFactory();
+            factory = PeerConnectionFactory.builder()
+                    .setVideoEncoderFactory(
+                            new DefaultVideoEncoderFactory(
+                                    eglBase.getEglBaseContext(),
+                                    true,
+                                    true
+                            )
+                    )
+                    .setVideoDecoderFactory(
+                            new DefaultVideoDecoderFactory(
+                                    eglBase.getEglBaseContext()
+                            )
+                    )
+                    .createPeerConnectionFactory();
 
-        surfaceTextureHelper = SurfaceTextureHelper.create(
-                "LiveAppCaptureThread",
-                eglBase.getEglBaseContext()
-        );
+            surfaceTextureHelper = SurfaceTextureHelper.create(
+                    "LiveAppCaptureThread",
+                    eglBase.getEglBaseContext()
+            );
 
-        videoSource = factory.createVideoSource(true);
+            videoSource = factory.createVideoSource(true);
 
-        screenCapturer = new ScreenCapturerAndroid(
-                permissionData,
-                new android.media.projection.MediaProjection.Callback() {
-                    @Override
-                    public void onStop() {
-                        stopCapture();
+            screenCapturer = new ScreenCapturerAndroid(
+                    permissionData,
+                    new android.media.projection.MediaProjection.Callback() {
+                        @Override
+                        public void onStop() {
+                            Log.d(TAG, "MediaProjection stopped");
+                            projectionStopped = true;
+                            stopCaptureInternal(false);
+                        }
                     }
-                }
-        );
+            );
 
-        screenCapturer.initialize(
-                surfaceTextureHelper,
-                appContext,
-                videoSource.getCapturerObserver()
-        );
+            screenCapturer.initialize(
+                    surfaceTextureHelper,
+                    appContext,
+                    videoSource.getCapturerObserver()
+            );
 
-        DisplayMetrics metrics =
-                appContext.getResources().getDisplayMetrics();
+            DisplayMetrics metrics =
+                    appContext.getResources().getDisplayMetrics();
 
-        int width = metrics.widthPixels;
-        int height = metrics.heightPixels;
+            int width = metrics.widthPixels;
+            int height = metrics.heightPixels;
 
-        width -= width % 2;
-        height -= height % 2;
+            width -= width % 2;
+            height -= height % 2;
 
-        videoTrack = factory.createVideoTrack(
-                "LiveAppScreen",
-                videoSource
-        );
+            if (width <= 0 || height <= 0) {
+                throw new IllegalStateException(
+                        "Invalid screen dimensions"
+                );
+            }
 
-        videoTrack.setEnabled(true);
+            videoTrack = factory.createVideoTrack(
+                    "LiveAppScreen",
+                    videoSource
+            );
 
-        screenCapturer.startCapture(width, height, 15);
+            videoTrack.setEnabled(true);
 
-        createPeerConnection();
+            screenCapturer.startCapture(width, height, 15);
+
+            createPeerConnection();
+
+        } catch (Exception e) {
+            Log.e(TAG, "Screen capture startup failed", e);
+            stopCapture();
+            throw new IllegalStateException(
+                    "Could not start screen sharing",
+                    e
+            );
+        }
     }
 
     private void createPeerConnection() {
 
-        if (factory == null || videoTrack == null) {
-            return;
+        if (factory == null || videoTrack == null || stopping) {
+            throw new IllegalStateException(
+                    "WebRTC is not ready"
+            );
         }
 
-        
-String turnUsername = "b8f1a70f0c881240f1becb55";
-String turnPassword = "pOLac957Aup5ca4h";
+        // Keep your existing TURN username and password here.
+        // Do not share these credentials publicly.
+        String turnUsername = "b8f1a70f0c881240f1becb55";
+        String turnPassword = "pOLac957Aup5ca4h";
 
-List<PeerConnection.IceServer> iceServers =
-        new ArrayList<>();
+        List<PeerConnection.IceServer> iceServers =
+                new ArrayList<>();
 
-iceServers.add(
-        PeerConnection.IceServer.builder(
-                "stun:stun.relay.metered.ca:80"
-        ).createIceServer()
-);
+        iceServers.add(
+                PeerConnection.IceServer.builder(
+                        "stun:stun.relay.metered.ca:80"
+                ).createIceServer()
+        );
 
-String[] turnUrls = {
-        "turn:standard.relay.metered.ca:80",
-        "turn:standard.relay.metered.ca:80?transport=tcp",
-        "turn:standard.relay.metered.ca:443",
-        "turns:standard.relay.metered.ca:443?transport=tcp"
-};
+        String[] turnUrls = {
+                "turn:standard.relay.metered.ca:80",
+                "turn:standard.relay.metered.ca:80?transport=tcp",
+                "turn:standard.relay.metered.ca:443",
+                "turns:standard.relay.metered.ca:443?transport=tcp"
+        };
 
-for (String url : turnUrls) {
-    iceServers.add(
-            PeerConnection.IceServer.builder(url)
-                    .setUsername(turnUsername)
-                    .setPassword(turnPassword)
-                    .createIceServer()
-    );
-}
-
+        for (String url : turnUrls) {
+            iceServers.add(
+                    PeerConnection.IceServer.builder(url)
+                            .setUsername(turnUsername)
+                            .setPassword(turnPassword)
+                            .createIceServer()
+            );
+        }
 
         PeerConnection.RTCConfiguration configuration =
                 new PeerConnection.RTCConfiguration(iceServers);
@@ -166,10 +193,10 @@ for (String url : turnUrls) {
 
                         Log.d(TAG, "ICE: " + state);
 
-                        if (signalingListener != null) {
-                            signalingListener.onConnectionState(
-                                    state.toString()
-                            );
+                        SignalingListener listener = signalingListener;
+
+                        if (listener != null && !stopping) {
+                            listener.onConnectionState(state.toString());
                         }
                     }
 
@@ -186,8 +213,11 @@ for (String url : turnUrls) {
 
                     @Override
                     public void onIceCandidate(IceCandidate candidate) {
-                        if (signalingListener != null) {
-                            signalingListener.onLocalIceCandidate(
+
+                        SignalingListener listener = signalingListener;
+
+                        if (listener != null && !stopping) {
+                            listener.onLocalIceCandidate(
                                     candidate.sdpMid,
                                     candidate.sdpMLineIndex,
                                     candidate.sdp
@@ -240,22 +270,31 @@ for (String url : turnUrls) {
 
     public void createOffer() {
 
-        if (peerConnection == null) return;
+        PeerConnection pc = peerConnection;
 
-        peerConnection.createOffer(new SimpleSdpObserver() {
+        if (pc == null || stopping) return;
+
+        pc.createOffer(new SimpleSdpObserver() {
 
             @Override
             public void onCreateSuccess(SessionDescription description) {
 
-                peerConnection.setLocalDescription(
+                if (stopping || peerConnection != pc) return;
+
+                pc.setLocalDescription(
                         new SimpleSdpObserver() {
 
                             @Override
                             public void onSetSuccess() {
-                                Log.d(TAG, "Local offer is ready");
 
-                                if (signalingListener != null) {
-                                    signalingListener.onLocalDescription(
+                                if (stopping || peerConnection != pc) return;
+
+                                Log.d(TAG, "Local offer ready");
+
+                                SignalingListener listener = signalingListener;
+
+                                if (listener != null) {
+                                    listener.onLocalDescription(
                                             "offer",
                                             description.description
                                     );
@@ -264,7 +303,7 @@ for (String url : turnUrls) {
 
                             @Override
                             public void onSetFailure(String error) {
-                                Log.e(TAG, "Setting local offer failed: " + error);
+                                Log.e(TAG, "Local offer failed: " + error);
                             }
                         },
                         description
@@ -279,97 +318,34 @@ for (String url : turnUrls) {
         }, new MediaConstraints());
     }
 
-    public void acceptOffer(String sdp) {
-
-        if (peerConnection == null) return;
-
-        SessionDescription offer = new SessionDescription(
-                SessionDescription.Type.OFFER,
-                sdp
-        );
-
-        peerConnection.setRemoteDescription(
-                new SimpleSdpObserver() {
-
-                    @Override
-                    public void onSetSuccess() {
-                        remoteDescriptionSet = true;
-                        flushRemoteCandidates();
-                        createAnswer();
-                    }
-
-                    @Override
-                    public void onSetFailure(String error) {
-                        Log.e(TAG, "Applying remote offer failed: " + error);
-                    }
-                },
-                offer
-        );
-    }
-
-    private void createAnswer() {
-
-        if (peerConnection == null) return;
-
-        peerConnection.createAnswer(new SimpleSdpObserver() {
-
-            @Override
-            public void onCreateSuccess(SessionDescription description) {
-
-                peerConnection.setLocalDescription(
-                        new SimpleSdpObserver() {
-
-                            @Override
-                            public void onSetSuccess() {
-                                Log.d(TAG, "Local answer is ready");
-
-                                if (signalingListener != null) {
-                                    signalingListener.onLocalDescription(
-                                            "answer",
-                                            description.description
-                                    );
-                                }
-                            }
-
-                            @Override
-                            public void onSetFailure(String error) {
-                                Log.e(TAG, "Setting local answer failed: " + error);
-                            }
-                        },
-                        description
-                );
-            }
-
-            @Override
-            public void onCreateFailure(String error) {
-                Log.e(TAG, "Answer creation failed: " + error);
-            }
-
-        }, new MediaConstraints());
-    }
-
     public void acceptAnswer(String sdp) {
 
-        if (peerConnection == null) return;
+        PeerConnection pc = peerConnection;
+
+        if (pc == null || stopping || remoteDescriptionSet) return;
 
         SessionDescription answer = new SessionDescription(
                 SessionDescription.Type.ANSWER,
                 sdp
         );
 
-        peerConnection.setRemoteDescription(
+        pc.setRemoteDescription(
                 new SimpleSdpObserver() {
 
                     @Override
                     public void onSetSuccess() {
+
+                        if (stopping || peerConnection != pc) return;
+
                         remoteDescriptionSet = true;
                         flushRemoteCandidates();
+
                         Log.d(TAG, "Remote answer applied");
                     }
 
                     @Override
                     public void onSetFailure(String error) {
-                        Log.e(TAG, "Applying remote answer failed: " + error);
+                        Log.e(TAG, "Remote answer failed: " + error);
                     }
                 },
                 answer
@@ -381,38 +357,54 @@ for (String url : turnUrls) {
             int line,
             String candidate) {
 
+        if (stopping) return;
+
         IceCandidate iceCandidate =
                 new IceCandidate(mid, line, candidate);
 
-        if (peerConnection == null || !remoteDescriptionSet) {
-            pendingRemoteCandidates.add(iceCandidate);
+        PeerConnection pc = peerConnection;
 
-            Log.d(TAG, "Remote ICE candidate queued");
-            return;
+        synchronized (pendingRemoteCandidates) {
+
+            if (pc == null || !remoteDescriptionSet) {
+                pendingRemoteCandidates.add(iceCandidate);
+                Log.d(TAG, "Remote ICE candidate queued");
+                return;
+            }
         }
 
-        peerConnection.addIceCandidate(iceCandidate);
+        boolean added = pc.addIceCandidate(iceCandidate);
+
+        if (!added) {
+            Log.w(TAG, "Could not add remote ICE candidate");
+        }
     }
 
     private void flushRemoteCandidates() {
 
-        if (peerConnection == null || !remoteDescriptionSet) {
+        PeerConnection pc = peerConnection;
+
+        if (pc == null || !remoteDescriptionSet || stopping) {
             return;
         }
 
-        for (IceCandidate candidate :
-                new ArrayList<>(pendingRemoteCandidates)) {
+        List<IceCandidate> candidates;
 
-            peerConnection.addIceCandidate(candidate);
+        synchronized (pendingRemoteCandidates) {
+            candidates = new ArrayList<>(pendingRemoteCandidates);
+            pendingRemoteCandidates.clear();
         }
 
-        Log.d(
-                TAG,
-                "Applied queued ICE candidates: "
-                        + pendingRemoteCandidates.size()
-        );
+        int applied = 0;
 
-        pendingRemoteCandidates.clear();
+        for (IceCandidate candidate : candidates) {
+            if (pc.addIceCandidate(candidate)) {
+                applied++;
+            }
+        }
+
+        Log.d(TAG, "Applied queued ICE candidates: "
+                + applied + "/" + candidates.size());
     }
 
     public VideoTrack getVideoTrack() {
@@ -420,51 +412,69 @@ for (String url : turnUrls) {
     }
 
     public void stopCapture() {
+        stopCaptureInternal(true);
+    }
 
-        try {
-            remoteDescriptionSet = false;
+    private synchronized void stopCaptureInternal(
+            boolean stopScreenCapturer) {
+
+        if (stopping) return;
+
+        stopping = true;
+        remoteDescriptionSet = false;
+
+        synchronized (pendingRemoteCandidates) {
             pendingRemoteCandidates.clear();
+        }
 
-            if (peerConnection != null) {
+        if (peerConnection != null) {
+            try {
                 peerConnection.close();
                 peerConnection.dispose();
-                peerConnection = null;
+            } catch (Exception e) {
+                Log.e(TAG, "Peer cleanup failed", e);
             }
-
-            if (screenCapturer != null) {
-                screenCapturer.stopCapture();
-                screenCapturer.dispose();
-                screenCapturer = null;
-            }
-
-            if (videoTrack != null) {
-                videoTrack.dispose();
-                videoTrack = null;
-            }
-
-            if (videoSource != null) {
-                videoSource.dispose();
-                videoSource = null;
-            }
-
-            if (surfaceTextureHelper != null) {
-                surfaceTextureHelper.dispose();
-                surfaceTextureHelper = null;
-            }
-
-            if (factory != null) {
-                factory.dispose();
-                factory = null;
-            }
-
-            if (eglBase != null) {
-                eglBase.release();
-                eglBase = null;
-            }
-
-        } catch (Exception e) {
-            Log.e(TAG, "Error stopping WebRTC", e);
+            peerConnection = null;
         }
+
+        if (screenCapturer != null) {
+            try {
+                if (stopScreenCapturer && !projectionStopped) {
+                    screenCapturer.stopCapture();
+                }
+                screenCapturer.dispose();
+            } catch (Exception e) {
+                Log.e(TAG, "Screen capturer cleanup failed", e);
+            }
+            screenCapturer = null;
+        }
+
+        if (videoTrack != null) {
+            videoTrack.dispose();
+            videoTrack = null;
+        }
+
+        if (videoSource != null) {
+            videoSource.dispose();
+            videoSource = null;
+        }
+
+        if (surfaceTextureHelper != null) {
+            surfaceTextureHelper.dispose();
+            surfaceTextureHelper = null;
+        }
+
+        if (factory != null) {
+            factory.dispose();
+            factory = null;
+        }
+
+        if (eglBase != null) {
+            eglBase.release();
+            eglBase = null;
+        }
+
+        Log.d(TAG, "WebRTC resources released");
     }
 
     private static class SimpleSdpObserver implements SdpObserver {
