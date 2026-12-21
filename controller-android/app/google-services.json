@@ -8,6 +8,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:871453858959:android:782c899d8d5a19b77f24fa",
+        "android_client_info": {
+          "package_name": "com.liveapp.controller"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAsXTqHL2fVuw0yCv-EJG7-30LmBuJja3c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:871453858959:android:ecc5f6c6dd8938117f24fa",
         "android_client_info": {
           "package_name": "com.liveapp.sharer"
