@@ -17,7 +17,7 @@
     body {
       min-height: 100vh;
       background: #09090b;
-      color: #fff;
+      color: white;
       font-family: Arial, sans-serif;
       padding: 20px;
     }
@@ -53,10 +53,6 @@
       outline: none;
     }
 
-    input:focus {
-      border-color: #2563eb;
-    }
-
     button {
       border: none;
       border-radius: 8px;
@@ -68,8 +64,9 @@
       cursor: pointer;
     }
 
-    button:hover {
-      background: #1d4ed8;
+    button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
     }
 
     .screen {
@@ -138,75 +135,375 @@
 
 <body>
 
-  <main class="container">
+<main class="container">
 
-    <header>LiveApp</header>
+  <header>LiveApp</header>
 
-    <section class="connection">
-      <input
-        id="sessionCode"
-        type="text"
-        placeholder="Enter connection code"
-        autocomplete="off"
-      >
-      <button id="connectButton">Connect</button>
-    </section>
+  <section class="connection">
+    <input
+      id="sessionCode"
+      type="text"
+      placeholder="Enter connection code"
+      autocomplete="off"
+    >
+    <button id="connectButton">Connect</button>
+  </section>
 
-    <section class="screen" id="screen">
-      <video id="remoteVideo" autoplay playsinline></video>
+  <section class="screen" id="screen">
+    <video id="remoteVideo" autoplay playsinline></video>
 
-      <div class="placeholder" id="placeholder">
-        Waiting for connection
-      </div>
-    </section>
-
-    <div class="screen-actions">
-      <button class="fullscreen" id="fullscreenButton">
-        Full Screen
-      </button>
+    <div class="placeholder" id="placeholder">
+      Waiting for connection
     </div>
+  </section>
 
-    <p id="status">Not connected</p>
+  <div class="screen-actions">
+    <button class="fullscreen" id="fullscreenButton">
+      Full Screen
+    </button>
+  </div>
 
-  </main>
+  <p id="status">Not connected</p>
 
-  <script>
-    const video = document.getElementById("remoteVideo");
-    const screen = document.getElementById("screen");
-    const placeholder = document.getElementById("placeholder");
-    const status = document.getElementById("status");
+</main>
 
-    document.getElementById("connectButton")
-      .addEventListener("click", () => {
-        const code = document.getElementById("sessionCode").value.trim();
+<script type="module">
 
-        if (!code) {
-          status.textContent = "Enter a connection code.";
+  import { initializeApp }
+    from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+
+  import {
+    getAuth,
+    signInAnonymously
+  } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+
+  import {
+    getDatabase,
+    ref,
+    set,
+    push,
+    onValue,
+    onChildAdded
+  } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyD3rgEARvKY1AtfYmCA4euSnCqcjqpbs20",
+    authDomain: "liveapp-a8a39.firebaseapp.com",
+    databaseURL: "https://liveapp-a8a39-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "liveapp-a8a39",
+    storageBucket: "liveapp-a8a39.firebasestorage.app",
+    messagingSenderId: "871453858959",
+    appId: "1:871453858959:web:826c7f11597589a47f24fa"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getDatabase(app);
+
+  const video = document.getElementById("remoteVideo");
+  const screen = document.getElementById("screen");
+  const placeholder = document.getElementById("placeholder");
+  const status = document.getElementById("status");
+  const connectButton = document.getElementById("connectButton");
+
+  let peerConnection = null;
+  let activeRoom = null;
+  let activeUid = null;
+  let approvalListener = null;
+  let offerListener = null;
+  let candidateListener = null;
+  let remoteDescriptionReady = false;
+  let pendingCandidates = [];
+  let connectionStarted = false;
+
+  const iceServers = [
+    {
+      urls: "stun:stun.l.google.com:19302"
+    }
+  ];
+
+  function updateStatus(message) {
+    status.textContent = message;
+  }
+
+  function stopListeners() {
+    if (approvalListener) approvalListener();
+    if (offerListener) offerListener();
+    if (candidateListener) candidateListener();
+
+    approvalListener = null;
+    offerListener = null;
+    candidateListener = null;
+  }
+
+  function cleanup() {
+    stopListeners();
+
+    if (peerConnection) {
+      peerConnection.close();
+      peerConnection = null;
+    }
+
+    activeRoom = null;
+    activeUid = null;
+    remoteDescriptionReady = false;
+    pendingCandidates = [];
+    connectionStarted = false;
+
+    video.srcObject = null;
+    video.style.display = "none";
+    placeholder.style.display = "block";
+  }
+
+  async function connect() {
+
+    const roomId =
+      document.getElementById("sessionCode").value.trim();
+
+    if (!roomId) {
+      updateStatus("Enter a connection code.");
+      return;
+    }
+
+    cleanup();
+
+    connectButton.disabled = true;
+    updateStatus("Connecting to Firebase...");
+
+    try {
+
+      const credential = await signInAnonymously(auth);
+
+      activeUid = credential.user.uid;
+      activeRoom = roomId;
+
+      const requestRef = ref(
+        db,
+        `joinRequests/${roomId}/${activeUid}`
+      );
+
+      await set(requestRef, {
+        createdAt: Date.now(),
+        status: "pending"
+      });
+
+      updateStatus("Request sent. Waiting for Sharer approval...");
+
+      const metaRef = ref(db, `rooms/${roomId}/meta`);
+
+      approvalListener = onValue(metaRef, async snapshot => {
+
+        if (!snapshot.exists()) {
+          updateStatus("Session not found.");
           return;
         }
 
-        status.textContent =
-          "Connection service is not configured yet.";
-      });
+        const meta = snapshot.val();
 
-    document.getElementById("fullscreenButton")
-      .addEventListener("click", async () => {
-        try {
-          if (!document.fullscreenElement) {
-            await screen.requestFullscreen();
-          } else {
-            await document.exitFullscreen();
-          }
-        } catch (error) {
-          status.textContent = "Full screen is unavailable.";
+        if (meta.controllerUid === activeUid &&
+            meta.status === "approved") {
+
+          if (connectionStarted) return;
+
+          connectionStarted = true;
+
+          updateStatus("Approved. Establishing connection...");
+
+          await startWebRTC(roomId);
+
+        } else if (meta.controllerUid &&
+                   meta.controllerUid !== activeUid) {
+
+          updateStatus("This session is assigned to another Controller.");
+
         }
+
+      }, error => {
+        updateStatus("Session access failed: " + error.message);
       });
 
-    video.addEventListener("loadedmetadata", () => {
-      video.style.display = "block";
-      placeholder.style.display = "none";
+    } catch (error) {
+      console.error(error);
+      updateStatus("Connection failed: " + error.message);
+      connectButton.disabled = false;
+    }
+  }
+
+  async function startWebRTC(roomId) {
+
+    try {
+
+      peerConnection = new RTCPeerConnection({
+        iceServers
+      });
+
+      peerConnection.ontrack = event => {
+
+        if (event.streams && event.streams[0]) {
+          video.srcObject = event.streams[0];
+        } else {
+          const stream = new MediaStream([event.track]);
+          video.srcObject = stream;
+        }
+
+        video.style.display = "block";
+        placeholder.style.display = "none";
+
+        video.play().catch(error => {
+          console.log("Video playback requires user interaction.", error);
+        });
+
+        updateStatus("Screen connected.");
+      };
+
+      peerConnection.onconnectionstatechange = () => {
+
+        const state = peerConnection.connectionState;
+
+        if (state === "connected") {
+          updateStatus("Screen connected.");
+        }
+
+        if (state === "connecting") {
+          updateStatus("Establishing video connection...");
+        }
+
+        if (state === "disconnected") {
+          updateStatus("Connection interrupted.");
+        }
+
+        if (state === "failed") {
+          updateStatus("Connection failed. Network relay may be required.");
+        }
+
+        if (state === "closed") {
+          updateStatus("Connection closed.");
+        }
+      };
+
+      peerConnection.onicecandidate = async event => {
+
+        if (!event.candidate) return;
+
+        const candidate = event.candidate;
+
+        const candidateRef = push(
+          ref(db, `rooms/${roomId}/controllerCandidates`)
+        );
+
+        await set(candidateRef, {
+          mid: candidate.sdpMid,
+          line: candidate.sdpMLineIndex,
+          candidate: candidate.candidate
+        });
+      };
+
+      const ownerCandidatesRef = ref(
+        db,
+        `rooms/${roomId}/ownerCandidates`
+      );
+
+      candidateListener = onChildAdded(
+        ownerCandidatesRef,
+        async snapshot => {
+
+          const data = snapshot.val();
+
+          if (!data || !data.candidate) return;
+
+          const candidate = new RTCIceCandidate({
+            sdpMid: data.mid,
+            sdpMLineIndex: data.line,
+            candidate: data.candidate
+          });
+
+          if (remoteDescriptionReady) {
+            try {
+              await peerConnection.addIceCandidate(candidate);
+            } catch (error) {
+              console.error("ICE candidate error:", error);
+            }
+          } else {
+            pendingCandidates.push(candidate);
+          }
+        }
+      );
+
+      const offerRef = ref(db, `rooms/${roomId}/offer`);
+
+      offerListener = onValue(offerRef, async snapshot => {
+
+        if (!snapshot.exists()) return;
+
+        if (peerConnection.remoteDescription) return;
+
+        const offer = snapshot.val();
+
+        if (!offer.sdp) return;
+
+        try {
+
+          await peerConnection.setRemoteDescription(
+            new RTCSessionDescription({
+              type: "offer",
+              sdp: offer.sdp
+            })
+          );
+
+          remoteDescriptionReady = true;
+
+          for (const candidate of pendingCandidates) {
+            await peerConnection.addIceCandidate(candidate);
+          }
+
+          pendingCandidates = [];
+
+          const answer = await peerConnection.createAnswer();
+
+          await peerConnection.setLocalDescription(answer);
+
+          await set(
+            ref(db, `rooms/${roomId}/answer`),
+            {
+              type: "answer",
+              sdp: answer.sdp
+            }
+          );
+
+          updateStatus("Answer sent. Connecting to Sharer...");
+
+        } catch (error) {
+          console.error(error);
+          updateStatus("WebRTC setup failed: " + error.message);
+        }
+
+      });
+
+    } catch (error) {
+      console.error(error);
+      updateStatus("Unable to establish connection.");
+    }
+  }
+
+  connectButton.addEventListener("click", connect);
+
+  document.getElementById("fullscreenButton")
+    .addEventListener("click", async () => {
+
+      try {
+
+        if (!document.fullscreenElement) {
+          await screen.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+
+      } catch (error) {
+        updateStatus("Full screen is unavailable.");
+      }
     });
-  </script>
+
+</script>
 
 </body>
 </html>
