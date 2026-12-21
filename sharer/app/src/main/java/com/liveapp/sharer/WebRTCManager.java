@@ -117,12 +117,35 @@ public class WebRTCManager {
             return;
         }
 
-        List<PeerConnection.IceServer> iceServers =
-                Collections.singletonList(
-                        PeerConnection.IceServer
-                                .builder("stun:stun.l.google.com:19302")
-                                .createIceServer()
-                );
+        
+String turnUsername = "b8f1a70f0c881240f1becb55";
+String turnPassword = "pOLac957Aup5ca4h";
+
+List<PeerConnection.IceServer> iceServers =
+        new ArrayList<>();
+
+iceServers.add(
+        PeerConnection.IceServer.builder(
+                "stun:stun.relay.metered.ca:80"
+        ).createIceServer()
+);
+
+String[] turnUrls = {
+        "turn:standard.relay.metered.ca:80",
+        "turn:standard.relay.metered.ca:80?transport=tcp",
+        "turn:standard.relay.metered.ca:443",
+        "turns:standard.relay.metered.ca:443?transport=tcp"
+};
+
+for (String url : turnUrls) {
+    iceServers.add(
+            PeerConnection.IceServer.builder(url)
+                    .setUsername(turnUsername)
+                    .setPassword(turnPassword)
+                    .createIceServer()
+    );
+}
+
 
         PeerConnection.RTCConfiguration configuration =
                 new PeerConnection.RTCConfiguration(iceServers);
