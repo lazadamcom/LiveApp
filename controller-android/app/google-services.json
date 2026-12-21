@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "871453858959",
+    "firebase_url": "https://liveapp-a8a39-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "liveapp-a8a39",
+    "storage_bucket": "liveapp-a8a39.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:871453858959:android:ecc5f6c6dd8938117f24fa",
+        "android_client_info": {
+          "package_name": "com.liveapp.sharer"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAsXTqHL2fVuw0yCv-EJG7-30LmBuJja3c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
