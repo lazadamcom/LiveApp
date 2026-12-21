@@ -2,6 +2,10 @@
 package com.liveapp.sharer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -15,6 +19,15 @@ import android.widget.Toast;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.database.ChildEventListener;
+import com.google.firebase.database.DataSnapshot;
+import com.google.firebase.database.DatabaseError;
+import com.google.firebase.database.DatabaseReference;
+import com.google.firebase.database.FirebaseDatabase;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 
 public class MainActivity extends Activity {
 
@@ -22,6 +35,13 @@ public class MainActivity extends Activity {
 
     private MediaProjectionManager projectionManager;
     private TextView statusText;
+    private TextView roomText;
+    private Button shareButton;
+
+    private DatabaseReference roomRef;
+    private ChildEventListener requestListener;
+    private String roomId;
+    private boolean waitingForApproval = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,17 +69,17 @@ public class MainActivity extends Activity {
         heading.setTextColor(0xFFFFFFFF);
         heading.setGravity(Gravity.CENTER);
 
-        Button shareButton = new Button(this);
+        shareButton = new Button(this);
         shareButton.setText("Share Screen");
+        shareButton.setEnabled(false);
+        shareButton.setOnClickListener(v -> createRoom());
 
-        shareButton.setOnClickListener(v -> {
-            if (projectionManager != null) {
-                startActivityForResult(
-                        projectionManager.createScreenCaptureIntent(),
-                        SCREEN_CAPTURE_REQUEST
-                );
-            }
-        });
+        roomText = new TextView(this);
+        roomText.setText("");
+        roomText.setTextColor(0xFFFFFFFF);
+        roomText.setTextSize(14);
+        roomText.setGravity(Gravity.CENTER);
+        roomText.setPadding(0, 24, 0, 12);
 
         statusText = new TextView(this);
         statusText.setText("Connecting...");
@@ -69,6 +89,7 @@ public class MainActivity extends Activity {
 
         layout.addView(heading);
         layout.addView(shareButton);
+        layout.addView(roomText);
         layout.addView(statusText);
 
         setContentView(layout);
@@ -79,12 +100,8 @@ public class MainActivity extends Activity {
                 .signInAnonymously()
                 .addOnCompleteListener(this, task -> {
                     if (task.isSuccessful()) {
-                        FirebaseUser user =
-                                FirebaseAuth.getInstance().getCurrentUser();
-
-                        if (user != null) {
-                            statusText.setText("Connected");
-                        }
+                        statusText.setText("Connected");
+                        shareButton.setEnabled(true);
                     } else {
                         statusText.setText("Connection failed");
                         Toast.makeText(
@@ -93,6 +110,176 @@ public class MainActivity extends Activity {
                                 Toast.LENGTH_LONG
                         ).show();
                     }
+                });
+    }
+
+    private void createRoom() {
+        FirebaseUser user =
+                FirebaseAuth.getInstance().getCurrentUser();
+
+        if (user == null) {
+            statusText.setText("Not connected");
+            return;
+        }
+
+        shareButton.setEnabled(false);
+        statusText.setText("Creating private session...");
+
+        roomId = UUID.randomUUID().toString();
+
+        roomRef = FirebaseDatabase.getInstance()
+                .getReference("rooms")
+                .child(roomId);
+
+        Map<String, Object> meta = new HashMap<>();
+        meta.put("ownerUid", user.getUid());
+        meta.put("createdAt", System.currentTimeMillis());
+        meta.put("status", "waiting");
+
+        roomRef.child("meta")
+                .setValue(meta)
+                .addOnSuccessListener(unused -> {
+                    roomText.setText("Pairing ID:\n" + roomId);
+
+                    Button copyButton = new Button(this);
+                    copyButton.setText("Copy Pairing ID");
+
+                    ((LinearLayout) roomText.getParent())
+                            .addView(copyButton);
+
+                    copyButton.setOnClickListener(v -> {
+                        ClipboardManager clipboard =
+                                (ClipboardManager) getSystemService(
+                                        Context.CLIPBOARD_SERVICE
+                                );
+
+                        clipboard.setPrimaryClip(
+                                ClipData.newPlainText(
+                                        "LiveApp Pairing ID",
+                                        roomId
+                                )
+                        );
+
+                        Toast.makeText(
+                                this,
+                                "Pairing ID copied",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                    });
+
+                    statusText.setText(
+                            "Waiting for Controller approval request..."
+                    );
+
+                    waitingForApproval = true;
+                    listenForRequests();
+                })
+                .addOnFailureListener(error -> {
+                    statusText.setText("Could not create session");
+                    shareButton.setEnabled(true);
+                    Toast.makeText(
+                            this,
+                            error.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
+                });
+    }
+
+    private void listenForRequests() {
+        DatabaseReference requests = FirebaseDatabase.getInstance()
+                .getReference("joinRequests")
+                .child(roomId);
+
+        requestListener = new ChildEventListener() {
+
+            @Override
+            public void onChildAdded(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+
+                if (!waitingForApproval) return;
+
+                String controllerUid = snapshot.getKey();
+
+                if (controllerUid == null) return;
+
+                askForApproval(controllerUid);
+            }
+
+            @Override
+            public void onChildChanged(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+            }
+
+            @Override
+            public void onChildRemoved(DataSnapshot snapshot) {
+            }
+
+            @Override
+            public void onChildMoved(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+            }
+
+            @Override
+            public void onCancelled(DatabaseError error) {
+                statusText.setText("Pairing request listener failed");
+            }
+        };
+
+        requests.addChildEventListener(requestListener);
+    }
+
+    private void askForApproval(String controllerUid) {
+        waitingForApproval = false;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Controller wants to connect")
+                .setMessage(
+                        "A device is requesting access to your LiveApp session. "
+                        + "Only approve if you recognise this connection."
+                )
+                .setPositiveButton("Approve", (dialog, which) -> {
+                    approveController(controllerUid);
+                })
+                .setNegativeButton("Reject", (dialog, which) -> {
+                    waitingForApproval = true;
+                    statusText.setText(
+                            "Request rejected. Waiting for another request."
+                    );
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void approveController(String controllerUid) {
+        Map<String, Object> updates = new HashMap<>();
+        updates.put("controllerUid", controllerUid);
+        updates.put("status", "approved");
+
+        roomRef.child("meta")
+                .updateChildren(updates)
+                .addOnSuccessListener(unused -> {
+                    statusText.setText(
+                            "Controller approved. Requesting screen permission..."
+                    );
+
+                    if (projectionManager != null) {
+                        startActivityForResult(
+                                projectionManager.createScreenCaptureIntent(),
+                                SCREEN_CAPTURE_REQUEST
+                        );
+                    }
+                })
+                .addOnFailureListener(error -> {
+                    statusText.setText("Approval failed");
+                    waitingForApproval = true;
+                    Toast.makeText(
+                            this,
+                            error.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
                 });
     }
 
@@ -113,15 +300,8 @@ public class MainActivity extends Activity {
                         ScreenCaptureService.class
                 );
 
-                serviceIntent.putExtra(
-                        "resultCode",
-                        resultCode
-                );
-
-                serviceIntent.putExtra(
-                        "data",
-                        data
-                );
+                serviceIntent.putExtra("resultCode", resultCode);
+                serviceIntent.putExtra("data", data);
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(serviceIntent);
@@ -129,19 +309,26 @@ public class MainActivity extends Activity {
                     startService(serviceIntent);
                 }
 
-                Toast.makeText(
-                        this,
-                        "Screen sharing service started.",
-                        Toast.LENGTH_LONG
-                ).show();
+                statusText.setText("Screen sharing started");
 
             } else {
-                Toast.makeText(
-                        this,
-                        "Screen sharing permission was not granted.",
-                        Toast.LENGTH_LONG
-                ).show();
+                statusText.setText("Screen sharing permission not granted");
+                shareButton.setEnabled(true);
             }
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        waitingForApproval = false;
+
+        if (requestListener != null && roomId != null) {
+            FirebaseDatabase.getInstance()
+                    .getReference("joinRequests")
+                    .child(roomId)
+                    .removeEventListener(requestListener);
+        }
+
+        super.onDestroy();
     }
 }
