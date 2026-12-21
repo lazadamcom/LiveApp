@@ -146,8 +146,16 @@ public class ScreenCaptureService extends Service {
 
                 @Override
                 public void onConnectionState(String state) {
-                    Log.d(TAG, "Connection state: " + state);
-                }
+    Log.d(TAG, "Sharer WebRTC connection state: " + state);
+
+    new android.os.Handler(getMainLooper()).post(() -> {
+        Toast.makeText(
+                this,
+                "WebRTC: " + state,
+                Toast.LENGTH_SHORT
+        ).show();
+    });
+}
             });
 
             listenForControllerAnswer();
