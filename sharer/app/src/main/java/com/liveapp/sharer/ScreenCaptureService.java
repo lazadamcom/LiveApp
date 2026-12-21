@@ -12,14 +12,26 @@ import android.os.IBinder;
 import android.util.Log;
 import android.widget.Toast;
 
+import com.google.firebase.database.ChildEventListener;
+import com.google.firebase.database.DataSnapshot;
+import com.google.firebase.database.DatabaseError;
+import com.google.firebase.database.DatabaseReference;
+import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ValueEventListener;
+
+import java.util.HashMap;
+import java.util.Map;
+
 public class ScreenCaptureService extends Service {
 
-    private static final String CHANNEL_ID =
-            "liveapp_screen_sharing";
-
+    private static final String TAG = "LiveApp";
+    private static final String CHANNEL_ID = "liveapp_screen_sharing";
     private static final int NOTIFICATION_ID = 1001;
 
     private WebRTCManager webRTCManager;
+    private DatabaseReference roomRef;
+    private ValueEventListener answerListener;
+    private ChildEventListener candidateListener;
 
     @Override
     public void onCreate() {
@@ -35,10 +47,8 @@ public class ScreenCaptureService extends Service {
                     NotificationManager.IMPORTANCE_LOW
             );
 
-            NotificationManager manager =
-                    getSystemService(NotificationManager.class);
-
-            manager.createNotificationChannel(channel);
+            getSystemService(NotificationManager.class)
+                    .createNotificationChannel(channel);
         }
     }
 
@@ -60,75 +70,191 @@ public class ScreenCaptureService extends Service {
     }
 
     @Override
-    public int onStartCommand(
-            Intent intent,
-            int flags,
-            int startId
-    ) {
+    public int onStartCommand(Intent intent, int flags, int startId) {
+
         if (intent == null || webRTCManager != null) {
             stopSelf();
             return START_NOT_STICKY;
         }
 
+        String roomId = intent.getStringExtra("roomId");
         int resultCode = intent.getIntExtra("resultCode", 0);
 
         Intent permissionData;
 
         if (Build.VERSION.SDK_INT >= 33) {
-            permissionData = intent.getParcelableExtra(
-                    "data",
-                    Intent.class
-            );
+            permissionData = intent.getParcelableExtra("data", Intent.class);
         } else {
             permissionData = intent.getParcelableExtra("data");
         }
 
-        if (resultCode != android.app.Activity.RESULT_OK
+        if (roomId == null || roomId.isEmpty()
+                || resultCode != android.app.Activity.RESULT_OK
                 || permissionData == null) {
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        Notification notification = createNotification();
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                     NOTIFICATION_ID,
-                    notification,
+                    createNotification(),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             );
         } else {
-            startForeground(NOTIFICATION_ID, notification);
+            startForeground(NOTIFICATION_ID, createNotification());
         }
 
         try {
+            roomRef = FirebaseDatabase.getInstance()
+                    .getReference("rooms")
+                    .child(roomId);
+
             webRTCManager = new WebRTCManager();
 
+            webRTCManager.setSignalingListener(
+                    new WebRTCManager.SignalingListener() {
+
+                @Override
+                public void onLocalDescription(String type, String sdp) {
+                    String path = type.equals("offer") ? "offer" : "answer";
+
+                    Map<String, Object> description = new HashMap<>();
+                    description.put("type", type);
+                    description.put("sdp", sdp);
+
+                    roomRef.child(path).setValue(description)
+                            .addOnFailureListener(error ->
+                                    Log.e(TAG, "Could not publish " + type, error));
+                }
+
+                @Override
+                public void onLocalIceCandidate(
+                        String mid, int line, String candidate) {
+
+                    Map<String, Object> data = new HashMap<>();
+                    data.put("mid", mid);
+                    data.put("line", line);
+                    data.put("candidate", candidate);
+
+                    roomRef.child("ownerCandidates")
+                            .push()
+                            .setValue(data)
+                            .addOnFailureListener(error ->
+                                    Log.e(TAG, "Could not publish ICE candidate", error));
+                }
+
+                @Override
+                public void onConnectionState(String state) {
+                    Log.d(TAG, "Connection state: " + state);
+                }
+            });
+
+            listenForControllerAnswer();
+            listenForControllerCandidates();
+
             webRTCManager.startCapture(this, permissionData);
+            webRTCManager.createOffer();
 
             Toast.makeText(
                     this,
-                    "LiveApp screen capture started.",
+                    "LiveApp screen sharing started.",
                     Toast.LENGTH_LONG
             ).show();
 
         } catch (Exception e) {
-            Log.e("LiveApp", "WebRTC capture failed", e);
-
-            Toast.makeText(
-                    this,
-                    "Unable to start screen capture.",
-                    Toast.LENGTH_LONG
-            ).show();
-
+            Log.e(TAG, "WebRTC startup failed", e);
             stopSelf();
         }
 
         return START_NOT_STICKY;
     }
 
+    private void listenForControllerAnswer() {
+        answerListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(DataSnapshot snapshot) {
+                if (webRTCManager == null || !snapshot.exists()) return;
+
+                String sdp = snapshot.child("sdp").getValue(String.class);
+
+                if (sdp != null) {
+                    webRTCManager.acceptAnswer(sdp);
+                }
+            }
+
+            @Override
+            public void onCancelled(DatabaseError error) {
+                Log.e(TAG, "Answer listener failed", error.toException());
+            }
+        };
+
+        roomRef.child("answer").addValueEventListener(answerListener);
+    }
+
+    private void listenForControllerCandidates() {
+        candidateListener = new ChildEventListener() {
+
+            @Override
+            public void onChildAdded(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+
+                if (webRTCManager == null) return;
+
+                String mid = snapshot.child("mid").getValue(String.class);
+                String candidate = snapshot.child("candidate")
+                        .getValue(String.class);
+
+                Integer line = snapshot.child("line").getValue(Integer.class);
+
+                if (mid != null && candidate != null && line != null) {
+                    webRTCManager.addRemoteIceCandidate(
+                            mid, line, candidate
+                    );
+                }
+            }
+
+            @Override
+            public void onChildChanged(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+            }
+
+            @Override
+            public void onChildRemoved(DataSnapshot snapshot) {
+            }
+
+            @Override
+            public void onChildMoved(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+            }
+
+            @Override
+            public void onCancelled(DatabaseError error) {
+                Log.e(TAG, "Candidate listener failed", error.toException());
+            }
+        };
+
+        roomRef.child("controllerCandidates")
+                .addChildEventListener(candidateListener);
+    }
+
     @Override
     public void onDestroy() {
+        if (roomRef != null) {
+            if (answerListener != null) {
+                roomRef.child("answer")
+                        .removeEventListener(answerListener);
+            }
+
+            if (candidateListener != null) {
+                roomRef.child("controllerCandidates")
+                        .removeEventListener(candidateListener);
+            }
+        }
+
         if (webRTCManager != null) {
             webRTCManager.stopCapture();
             webRTCManager = null;
