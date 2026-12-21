@@ -1,0 +1,212 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#09090b">
+  <title>LiveApp Controller</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      background: #09090b;
+      color: #fff;
+      font-family: Arial, sans-serif;
+      padding: 20px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1100px;
+      margin: auto;
+    }
+
+    header {
+      padding: 12px 0 25px;
+      font-size: 29px;
+      font-weight: 700;
+    }
+
+    .connection {
+      display: flex;
+      gap: 10px;
+      max-width: 520px;
+      margin-bottom: 25px;
+    }
+
+    input {
+      flex: 1;
+      min-width: 0;
+      padding: 14px;
+      background: #18181b;
+      border: 1px solid #333;
+      border-radius: 8px;
+      color: white;
+      font-size: 16px;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: #2563eb;
+    }
+
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 13px 22px;
+      background: #2563eb;
+      color: white;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #1d4ed8;
+    }
+
+    .screen {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #18181b;
+      border: 1px solid #303036;
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: none;
+    }
+
+    .placeholder {
+      color: #85858f;
+      font-size: 15px;
+      text-align: center;
+      padding: 20px;
+    }
+
+    .screen-actions {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 12px;
+    }
+
+    .fullscreen {
+      background: #27272a;
+      border: 1px solid #414148;
+    }
+
+    #status {
+      color: #a1a1aa;
+      font-size: 13px;
+      margin-top: 12px;
+    }
+
+    @media (max-width: 600px) {
+      body {
+        padding: 15px;
+      }
+
+      header {
+        font-size: 26px;
+      }
+
+      .connection {
+        flex-direction: column;
+      }
+
+      .connection button {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <main class="container">
+
+    <header>LiveApp</header>
+
+    <section class="connection">
+      <input
+        id="sessionCode"
+        type="text"
+        placeholder="Enter connection code"
+        autocomplete="off"
+      >
+      <button id="connectButton">Connect</button>
+    </section>
+
+    <section class="screen" id="screen">
+      <video id="remoteVideo" autoplay playsinline></video>
+
+      <div class="placeholder" id="placeholder">
+        Waiting for connection
+      </div>
+    </section>
+
+    <div class="screen-actions">
+      <button class="fullscreen" id="fullscreenButton">
+        Full Screen
+      </button>
+    </div>
+
+    <p id="status">Not connected</p>
+
+  </main>
+
+  <script>
+    const video = document.getElementById("remoteVideo");
+    const screen = document.getElementById("screen");
+    const placeholder = document.getElementById("placeholder");
+    const status = document.getElementById("status");
+
+    document.getElementById("connectButton")
+      .addEventListener("click", () => {
+        const code = document.getElementById("sessionCode").value.trim();
+
+        if (!code) {
+          status.textContent = "Enter a connection code.";
+          return;
+        }
+
+        status.textContent =
+          "Connection service is not configured yet.";
+      });
+
+    document.getElementById("fullscreenButton")
+      .addEventListener("click", async () => {
+        try {
+          if (!document.fullscreenElement) {
+            await screen.requestFullscreen();
+          } else {
+            await document.exitFullscreen();
+          }
+        } catch (error) {
+          status.textContent = "Full screen is unavailable.";
+        }
+      });
+
+    video.addEventListener("loadedmetadata", () => {
+      video.style.display = "block";
+      placeholder.style.display = "none";
+    });
+  </script>
+
+</body>
+</html>
