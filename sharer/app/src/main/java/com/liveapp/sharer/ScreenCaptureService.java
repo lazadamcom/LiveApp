@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Log;
+import android.widget.Toast;
 
 public class ScreenCaptureService extends Service {
 
@@ -17,8 +19,7 @@ public class ScreenCaptureService extends Service {
 
     private static final int NOTIFICATION_ID = 1001;
 
-    private Intent permissionData;
-    private int permissionResultCode;
+    private WebRTCManager webRTCManager;
 
     @Override
     public void onCreate() {
@@ -64,13 +65,14 @@ public class ScreenCaptureService extends Service {
             int flags,
             int startId
     ) {
-        if (intent == null) {
+        if (intent == null || webRTCManager != null) {
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        permissionResultCode =
-                intent.getIntExtra("resultCode", 0);
+        int resultCode = intent.getIntExtra("resultCode", 0);
+
+        Intent permissionData;
 
         if (Build.VERSION.SDK_INT >= 33) {
             permissionData = intent.getParcelableExtra(
@@ -81,7 +83,7 @@ public class ScreenCaptureService extends Service {
             permissionData = intent.getParcelableExtra("data");
         }
 
-        if (permissionResultCode != android.app.Activity.RESULT_OK
+        if (resultCode != android.app.Activity.RESULT_OK
                 || permissionData == null) {
             stopSelf();
             return START_NOT_STICKY;
@@ -99,12 +101,40 @@ public class ScreenCaptureService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
+        try {
+            webRTCManager = new WebRTCManager();
+
+            webRTCManager.startCapture(this, permissionData);
+
+            Toast.makeText(
+                    this,
+                    "LiveApp screen capture started.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+        } catch (Exception e) {
+            Log.e("LiveApp", "WebRTC capture failed", e);
+
+            Toast.makeText(
+                    this,
+                    "Unable to start screen capture.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+            stopSelf();
+        }
+
         return START_NOT_STICKY;
     }
 
     @Override
     public void onDestroy() {
-        permissionData = null;
+        if (webRTCManager != null) {
+            webRTCManager.stopCapture();
+            webRTCManager = null;
+        }
+
+        stopForeground(true);
         super.onDestroy();
     }
 
