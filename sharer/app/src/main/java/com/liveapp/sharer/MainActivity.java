@@ -301,8 +301,9 @@ public class MainActivity extends Activity {
                 );
 
                 serviceIntent.putExtra("roomId", roomId);
-                serviceIntent.putExtra("data", data);
-
+serviceIntent.putExtra("resultCode", resultCode);
+serviceIntent.putExtra("data", data);
+                
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(serviceIntent);
                 } else {
