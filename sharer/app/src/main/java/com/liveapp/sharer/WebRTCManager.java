@@ -85,14 +85,17 @@ public class WebRTCManager {
             screenCapturer = new ScreenCapturerAndroid(
                     permissionData,
                     new android.media.projection.MediaProjection.Callback() {
-                        @Override
-                        public void onStop() {
-                            Log.d(TAG, "MediaProjection stopped");
-                            projectionStopped = true;
-                            stopCaptureInternal(false);
-                        }
-                    }
-            );
+    @Override
+    public void onStop() {
+        Log.d(TAG, "MediaProjection stopped");
+        projectionStopped = true;
+
+        SignalingListener listener = signalingListener;
+        if (listener != null) {
+            listener.onConnectionState("SCREEN_CAPTURE_STOPPED");
+        }
+    }
+}
 
             screenCapturer.initialize(
                     surfaceTextureHelper,
