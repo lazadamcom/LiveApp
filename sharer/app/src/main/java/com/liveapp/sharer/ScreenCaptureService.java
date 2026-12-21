@@ -152,17 +152,30 @@ public class ScreenCaptureService extends Service {
                 }
 
                 @Override
-                public void onConnectionState(String state) {
-                    Log.d(TAG, "Sharer WebRTC connection state: " + state);
+public void onConnectionState(String state) {
+    Log.d(TAG, "Sharer WebRTC connection state: " + state);
 
-                    mainHandler.post(() ->
-                            Toast.makeText(
-                                    ScreenCaptureService.this,
-                                    "WebRTC: " + state,
-                                    Toast.LENGTH_SHORT
-                            ).show()
-                    );
-                }
+    if ("SCREEN_CAPTURE_STOPPED".equals(state)) {
+        mainHandler.post(() -> {
+            Toast.makeText(
+                    ScreenCaptureService.this,
+                    "Screen sharing has stopped.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+            stopSelf();
+        });
+        return;
+    }
+
+    mainHandler.post(() ->
+            Toast.makeText(
+                    ScreenCaptureService.this,
+                    "WebRTC: " + state,
+                    Toast.LENGTH_SHORT
+            ).show()
+    );
+}
             });
 
             listenForControllerAnswer();
