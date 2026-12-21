@@ -300,7 +300,7 @@ public class MainActivity extends Activity {
                         ScreenCaptureService.class
                 );
 
-                serviceIntent.putExtra("resultCode", resultCode);
+                serviceIntent.putExtra("roomId", roomId);
                 serviceIntent.putExtra("data", data);
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
