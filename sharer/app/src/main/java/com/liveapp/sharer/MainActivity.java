@@ -4,6 +4,7 @@ package com.liveapp.sharer;
 import android.app.Activity;
 import android.content.Intent;
 import android.media.projection.MediaProjectionManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.Button;
@@ -18,6 +19,7 @@ import com.google.firebase.auth.FirebaseUser;
 public class MainActivity extends Activity {
 
     private static final int SCREEN_CAPTURE_REQUEST = 1001;
+
     private MediaProjectionManager projectionManager;
     private TextView statusText;
 
@@ -26,6 +28,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         FirebaseApp.initializeApp(this);
+
         projectionManager = (MediaProjectionManager)
                 getSystemService(MEDIA_PROJECTION_SERVICE);
 
@@ -48,6 +51,7 @@ public class MainActivity extends Activity {
 
         Button shareButton = new Button(this);
         shareButton.setText("Share Screen");
+
         shareButton.setOnClickListener(v -> {
             if (projectionManager != null) {
                 startActivityForResult(
@@ -101,12 +105,36 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == SCREEN_CAPTURE_REQUEST) {
-            if (resultCode == RESULT_OK) {
+
+            if (resultCode == RESULT_OK && data != null) {
+
+                Intent serviceIntent = new Intent(
+                        this,
+                        ScreenCaptureService.class
+                );
+
+                serviceIntent.putExtra(
+                        "resultCode",
+                        resultCode
+                );
+
+                serviceIntent.putExtra(
+                        "data",
+                        data
+                );
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(serviceIntent);
+                } else {
+                    startService(serviceIntent);
+                }
+
                 Toast.makeText(
                         this,
-                        "Permission granted. Connection setup comes next.",
+                        "Screen sharing service started.",
                         Toast.LENGTH_LONG
                 ).show();
+
             } else {
                 Toast.makeText(
                         this,
