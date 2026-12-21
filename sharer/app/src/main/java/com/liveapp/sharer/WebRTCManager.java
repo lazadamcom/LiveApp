@@ -8,6 +8,7 @@ import android.util.Log;
 
 import org.webrtc.*;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -29,6 +30,11 @@ public class WebRTCManager {
     private VideoTrack videoTrack;
     private PeerConnection peerConnection;
     private SignalingListener signalingListener;
+
+    private final List<IceCandidate> pendingRemoteCandidates =
+            new ArrayList<>();
+
+    private boolean remoteDescriptionSet = false;
 
     public void setSignalingListener(SignalingListener listener) {
         signalingListener = listener;
@@ -134,6 +140,7 @@ public class WebRTCManager {
                     @Override
                     public void onIceConnectionChange(
                             PeerConnection.IceConnectionState state) {
+
                         Log.d(TAG, "ICE: " + state);
 
                         if (signalingListener != null) {
@@ -209,32 +216,48 @@ public class WebRTCManager {
     }
 
     public void createOffer() {
+
         if (peerConnection == null) return;
 
         peerConnection.createOffer(new SimpleSdpObserver() {
+
             @Override
             public void onCreateSuccess(SessionDescription description) {
+
                 peerConnection.setLocalDescription(
-                        new SimpleSdpObserver(),
+                        new SimpleSdpObserver() {
+
+                            @Override
+                            public void onSetSuccess() {
+                                Log.d(TAG, "Local offer is ready");
+
+                                if (signalingListener != null) {
+                                    signalingListener.onLocalDescription(
+                                            "offer",
+                                            description.description
+                                    );
+                                }
+                            }
+
+                            @Override
+                            public void onSetFailure(String error) {
+                                Log.e(TAG, "Setting local offer failed: " + error);
+                            }
+                        },
                         description
                 );
-
-                if (signalingListener != null) {
-                    signalingListener.onLocalDescription(
-                            "offer",
-                            description.description
-                    );
-                }
             }
 
             @Override
             public void onCreateFailure(String error) {
-                Log.e(TAG, "Offer failed: " + error);
+                Log.e(TAG, "Offer creation failed: " + error);
             }
+
         }, new MediaConstraints());
     }
 
     public void acceptOffer(String sdp) {
+
         if (peerConnection == null) return;
 
         SessionDescription offer = new SessionDescription(
@@ -244,9 +267,17 @@ public class WebRTCManager {
 
         peerConnection.setRemoteDescription(
                 new SimpleSdpObserver() {
+
                     @Override
                     public void onSetSuccess() {
+                        remoteDescriptionSet = true;
+                        flushRemoteCandidates();
                         createAnswer();
+                    }
+
+                    @Override
+                    public void onSetFailure(String error) {
+                        Log.e(TAG, "Applying remote offer failed: " + error);
                     }
                 },
                 offer
@@ -254,30 +285,48 @@ public class WebRTCManager {
     }
 
     private void createAnswer() {
+
+        if (peerConnection == null) return;
+
         peerConnection.createAnswer(new SimpleSdpObserver() {
+
             @Override
             public void onCreateSuccess(SessionDescription description) {
+
                 peerConnection.setLocalDescription(
-                        new SimpleSdpObserver(),
+                        new SimpleSdpObserver() {
+
+                            @Override
+                            public void onSetSuccess() {
+                                Log.d(TAG, "Local answer is ready");
+
+                                if (signalingListener != null) {
+                                    signalingListener.onLocalDescription(
+                                            "answer",
+                                            description.description
+                                    );
+                                }
+                            }
+
+                            @Override
+                            public void onSetFailure(String error) {
+                                Log.e(TAG, "Setting local answer failed: " + error);
+                            }
+                        },
                         description
                 );
-
-                if (signalingListener != null) {
-                    signalingListener.onLocalDescription(
-                            "answer",
-                            description.description
-                    );
-                }
             }
 
             @Override
             public void onCreateFailure(String error) {
-                Log.e(TAG, "Answer failed: " + error);
+                Log.e(TAG, "Answer creation failed: " + error);
             }
+
         }, new MediaConstraints());
     }
 
     public void acceptAnswer(String sdp) {
+
         if (peerConnection == null) return;
 
         SessionDescription answer = new SessionDescription(
@@ -286,7 +335,20 @@ public class WebRTCManager {
         );
 
         peerConnection.setRemoteDescription(
-                new SimpleSdpObserver(),
+                new SimpleSdpObserver() {
+
+                    @Override
+                    public void onSetSuccess() {
+                        remoteDescriptionSet = true;
+                        flushRemoteCandidates();
+                        Log.d(TAG, "Remote answer applied");
+                    }
+
+                    @Override
+                    public void onSetFailure(String error) {
+                        Log.e(TAG, "Applying remote answer failed: " + error);
+                    }
+                },
                 answer
         );
     }
@@ -296,11 +358,38 @@ public class WebRTCManager {
             int line,
             String candidate) {
 
-        if (peerConnection == null) return;
+        IceCandidate iceCandidate =
+                new IceCandidate(mid, line, candidate);
 
-        peerConnection.addIceCandidate(
-                new IceCandidate(mid, line, candidate)
+        if (peerConnection == null || !remoteDescriptionSet) {
+            pendingRemoteCandidates.add(iceCandidate);
+
+            Log.d(TAG, "Remote ICE candidate queued");
+            return;
+        }
+
+        peerConnection.addIceCandidate(iceCandidate);
+    }
+
+    private void flushRemoteCandidates() {
+
+        if (peerConnection == null || !remoteDescriptionSet) {
+            return;
+        }
+
+        for (IceCandidate candidate :
+                new ArrayList<>(pendingRemoteCandidates)) {
+
+            peerConnection.addIceCandidate(candidate);
+        }
+
+        Log.d(
+                TAG,
+                "Applied queued ICE candidates: "
+                        + pendingRemoteCandidates.size()
         );
+
+        pendingRemoteCandidates.clear();
     }
 
     public VideoTrack getVideoTrack() {
@@ -308,7 +397,11 @@ public class WebRTCManager {
     }
 
     public void stopCapture() {
+
         try {
+            remoteDescriptionSet = false;
+            pendingRemoteCandidates.clear();
+
             if (peerConnection != null) {
                 peerConnection.close();
                 peerConnection.dispose();
