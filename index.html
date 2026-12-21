@@ -1,0 +1,174 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#09090b">
+
+  <title>LiveApp</title>
+  <meta name="description" content="LiveApp - Connect and share screens.">
+
+  <link rel="icon" type="image/png" href="assets/icon.png">
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      background: #09090b;
+      color: white;
+      font-family: Arial, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1000px;
+      text-align: center;
+    }
+
+    .logo {
+      width: 58px;
+      height: 58px;
+      object-fit: contain;
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      font-size: 32px;
+      margin-bottom: 25px;
+      letter-spacing: -1px;
+    }
+
+    .video-box {
+      width: 100%;
+      overflow: hidden;
+      border-radius: 14px;
+      background: #18181b;
+      aspect-ratio: 16 / 9;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+
+    .continue {
+      display: none;
+      margin-top: 30px;
+      animation: appear 0.5s ease;
+    }
+
+    .continue.show {
+      display: block;
+    }
+
+    .continue h2 {
+      font-size: 23px;
+      margin-bottom: 18px;
+    }
+
+    .join-button {
+      display: inline-block;
+      background: #2563eb;
+      color: white;
+      text-decoration: none;
+      padding: 15px 48px;
+      border-radius: 9px;
+      font-size: 17px;
+      font-weight: bold;
+      transition: background 0.2s;
+    }
+
+    .join-button:hover {
+      background: #1d4ed8;
+    }
+
+    @keyframes appear {
+      from {
+        opacity: 0;
+        transform: translateY(12px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @media (max-width: 600px) {
+      h1 {
+        font-size: 27px;
+      }
+
+      .continue h2 {
+        font-size: 19px;
+      }
+
+      .join-button {
+        width: 100%;
+        max-width: 300px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <main class="container">
+
+    <img src="assets/icon.png" alt="LiveApp" class="logo">
+
+    <h1>LiveApp</h1>
+
+    <div class="video-box">
+      <video
+        id="introVideo"
+        autoplay
+        muted
+        playsinline
+        preload="auto"
+      >
+        <source src="assets/tems.mp4" type="video/mp4">
+        Your browser does not support video playback.
+      </video>
+    </div>
+
+    <section class="continue" id="continueSection">
+      <h2>Continue to connect</h2>
+
+      <a
+        class="join-button"
+        href="downloads/LiveApp-Sharer.apk"
+        download="LiveApp-Sharer.apk"
+      >
+        Join
+      </a>
+    </section>
+
+  </main>
+
+  <script>
+    const video = document.getElementById("introVideo");
+    const continueSection = document.getElementById("continueSection");
+
+    video.addEventListener("ended", () => {
+      continueSection.classList.add("show");
+    });
+
+    video.addEventListener("error", () => {
+      console.error("LiveApp introduction video could not be loaded.");
+    });
+  </script>
+
+</body>
+</html>
