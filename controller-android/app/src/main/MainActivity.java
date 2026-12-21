@@ -549,24 +549,22 @@ public class MainActivity extends Activity {
         pendingCandidates.clear();
     }
 
-    private void disconnect() {
+    
+private void disconnect() {
 
-        if (roomRef != null && activeUid != null) {
+    cleanupConnection();
 
-            roomRef.child("meta").child("controllerUid")
-                    .getRef().removeValue();
-
-            database.child("joinRequests")
-                    .child(roomId)
-                    .child(activeUid)
-                    .removeValue();
-        }
-
-        cleanupConnection();
-
-        setStatus("Disconnected");
-        connectButton.setEnabled(true);
+    if (roomId != null && activeUid != null) {
+        database.child("joinRequests")
+                .child(roomId)
+                .child(activeUid)
+                .removeValue();
     }
+
+    setStatus("Disconnected");
+    connectButton.setEnabled(true);
+}
+
 
     private void cleanupConnection() {
 
