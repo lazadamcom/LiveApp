@@ -5,12 +5,12 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.FrameLayout;
+import android.util.Log;
 
 import org.webrtc.*;
 
@@ -19,10 +19,11 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.database.*;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 public class MainActivity extends Activity {
+
+    private static final String TAG = "LiveAppController";
 
     private EditText pairingInput;
     private TextView statusText;
@@ -44,17 +45,20 @@ public class MainActivity extends Activity {
     private PeerConnection peerConnection;
     private EglBase eglBase;
 
+    private VideoTrack remoteVideoTrack;
+
     private final List<IceCandidate> pendingCandidates =
             new ArrayList<>();
 
-    private boolean remoteDescriptionSet = false;
+    private volatile boolean remoteDescriptionSet = false;
     private boolean connectionStarted = false;
+    private boolean offerProcessing = false;
+    private boolean answerCreated = false;
     private boolean rendererInitialized = false;
+    private boolean disconnecting = false;
 
     private String roomId;
     private String activeUid;
-
-    private static final String TAG = "LiveAppController";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,24 +67,31 @@ public class MainActivity extends Activity {
         buildInterface();
 
         FirebaseApp.initializeApp(this);
-
         auth = FirebaseAuth.getInstance();
 
         database = FirebaseDatabase.getInstance(
                 "https://liveapp-a8a39-default-rtdb.asia-southeast1.firebasedatabase.app/"
         ).getReference();
 
-        initializeWebRTC();
+        try {
+            initializeWebRTC();
+        } catch (Exception e) {
+            Log.e(TAG, "WebRTC initialization failed", e);
+            setStatus("Video system initialization failed");
+            connectButton.setEnabled(false);
+            return;
+        }
 
         auth.signInAnonymously()
                 .addOnSuccessListener(result -> {
                     activeUid = result.getUser().getUid();
                     setStatus("Ready to connect");
+                    connectButton.setEnabled(true);
                 })
-                .addOnFailureListener(error ->
-                        setStatus("Authentication failed: " +
-                                error.getMessage())
-                );
+                .addOnFailureListener(error -> {
+                    setStatus("Authentication failed");
+                    Log.e(TAG, "Firebase authentication failed", error);
+                });
     }
 
     private void buildInterface() {
@@ -107,6 +118,7 @@ public class MainActivity extends Activity {
 
         connectButton = new Button(this);
         connectButton.setText("Connect");
+        connectButton.setEnabled(false);
 
         disconnectButton = new Button(this);
         disconnectButton.setText("Disconnect");
@@ -170,6 +182,7 @@ public class MainActivity extends Activity {
                 .createPeerConnectionFactory();
 
         videoRenderer = new SurfaceViewRenderer(this);
+
         videoRenderer.init(
                 eglBase.getEglBaseContext(),
                 null
@@ -192,7 +205,12 @@ public class MainActivity extends Activity {
     private void connect() {
 
         if (activeUid == null) {
-            setStatus("Please wait. Connecting to Firebase...");
+            setStatus("Connecting to Firebase...");
+            return;
+        }
+
+        if (connectionStarted || roomRef != null) {
+            setStatus("Disconnect before starting another session.");
             return;
         }
 
@@ -203,8 +221,11 @@ public class MainActivity extends Activity {
             return;
         }
 
+        disconnecting = false;
         connectButton.setEnabled(false);
-        setStatus("Requesting permission from Sharer...");
+        disconnectButton.setEnabled(true);
+
+        setStatus("Requesting Sharer approval...");
 
         roomRef = database.child("rooms").child(roomId);
 
@@ -216,23 +237,33 @@ public class MainActivity extends Activity {
         requestRef.setValue(new RequestData(
                 System.currentTimeMillis(),
                 "pending"
-        )).addOnSuccessListener(unused -> listenForApproval())
+        ))
+                .addOnSuccessListener(unused -> {
+                    if (!disconnecting) {
+                        listenForApproval();
+                    }
+                })
                 .addOnFailureListener(error -> {
-                    setStatus("Could not request connection: " +
-                            error.getMessage());
-                    connectButton.setEnabled(true);
+                    Log.e(TAG, "Join request failed", error);
+                    setStatus("Could not request connection. Check the pairing ID.");
+                    resetSession();
                 });
     }
 
     private void listenForApproval() {
+
+        if (roomRef == null) return;
 
         metaListener = new ValueEventListener() {
 
             @Override
             public void onDataChange(DataSnapshot snapshot) {
 
+                if (disconnecting || roomRef == null) return;
+
                 if (!snapshot.exists()) {
-                    setStatus("Session not found.");
+                    setStatus("Session not found or expired.");
+                    resetSession();
                     return;
                 }
 
@@ -255,14 +286,17 @@ public class MainActivity extends Activity {
 
                 } else if ("waiting".equals(status)) {
                     setStatus("Waiting for Sharer approval...");
+                } else if ("rejected".equals(status)) {
+                    setStatus("Connection request rejected.");
+                    resetSession();
                 }
             }
 
             @Override
             public void onCancelled(DatabaseError error) {
-                setStatus("Approval check failed: " +
-                        error.getMessage());
-                connectButton.setEnabled(true);
+                Log.e(TAG, "Approval listener failed", error.toException());
+                setStatus("Approval check failed.");
+                resetSession();
             }
         };
 
@@ -271,34 +305,41 @@ public class MainActivity extends Activity {
 
     private void startPeerConnection() {
 
-        
-String turnUsername = "b8f1a70f0c881240f1becb55";
-String turnPassword = "pOLac957Aup5ca4h";
+        if (factory == null || disconnecting) {
+            setStatus("Video system is unavailable.");
+            return;
+        }
 
-List<PeerConnection.IceServer> servers =
-        new ArrayList<>();
+        // Replace these with the same TURN credentials
+        // used in the Sharer WebRTCManager.java file.
+        // Never publish these credentials in public code.
+        String turnUsername = "b8f1a70f0c881240f1becb55";
+        String turnPassword = "pOLac957Aup5ca4h";
 
-servers.add(
-        PeerConnection.IceServer.builder(
-                "stun:stun.relay.metered.ca:80"
-        ).createIceServer()
-);
+        List<PeerConnection.IceServer> servers =
+                new ArrayList<>();
 
-String[] turnUrls = {
-        "turn:standard.relay.metered.ca:80",
-        "turn:standard.relay.metered.ca:80?transport=tcp",
-        "turn:standard.relay.metered.ca:443",
-        "turns:standard.relay.metered.ca:443?transport=tcp"
-};
+        servers.add(
+                PeerConnection.IceServer.builder(
+                        "stun:stun.relay.metered.ca:80"
+                ).createIceServer()
+        );
 
-for (String url : turnUrls) {
-    servers.add(
-            PeerConnection.IceServer.builder(url)
-                    .setUsername(turnUsername)
-                    .setPassword(turnPassword)
-                    .createIceServer()
-    );
-}
+        String[] turnUrls = {
+                "turn:standard.relay.metered.ca:80",
+                "turn:standard.relay.metered.ca:80?transport=tcp",
+                "turn:standard.relay.metered.ca:443",
+                "turns:standard.relay.metered.ca:443?transport=tcp"
+        };
+
+        for (String url : turnUrls) {
+            servers.add(
+                    PeerConnection.IceServer.builder(url)
+                            .setUsername(turnUsername)
+                            .setPassword(turnPassword)
+                            .createIceServer()
+            );
+        }
 
         PeerConnection.RTCConfiguration config =
                 new PeerConnection.RTCConfiguration(servers);
@@ -310,15 +351,32 @@ for (String url : turnUrls) {
                     @Override
                     public void onSignalingChange(
                             PeerConnection.SignalingState state) {
+                        Log.d(TAG, "Signaling: " + state);
                     }
 
                     @Override
                     public void onIceConnectionChange(
                             PeerConnection.IceConnectionState state) {
 
-                        runOnUiThread(() ->
-                                setStatus("Connection: " + state)
-                        );
+                        Log.d(TAG, "ICE connection: " + state);
+
+                        runOnUiThread(() -> {
+                            if (disconnecting) return;
+
+                            setStatus("Connection: " + state);
+
+                            if (state ==
+                                    PeerConnection.IceConnectionState.CONNECTED
+                                    || state ==
+                                    PeerConnection.IceConnectionState.COMPLETED) {
+                                setStatus("Connected. Receiving screen...");
+                            }
+
+                            if (state ==
+                                    PeerConnection.IceConnectionState.FAILED) {
+                                setStatus("Connection failed. Disconnect and try again.");
+                            }
+                        });
                     }
 
                     @Override
@@ -329,18 +387,26 @@ for (String url : turnUrls) {
                     @Override
                     public void onIceGatheringChange(
                             PeerConnection.IceGatheringState state) {
+                        Log.d(TAG, "ICE gathering: " + state);
                     }
 
                     @Override
                     public void onIceCandidate(IceCandidate candidate) {
 
+                        if (disconnecting || roomRef == null) return;
+
+                        CandidateData data = new CandidateData(
+                                candidate.sdpMid,
+                                candidate.sdpMLineIndex,
+                                candidate.sdp
+                        );
+
                         roomRef.child("controllerCandidates")
                                 .push()
-                                .setValue(new CandidateData(
-                                        candidate.sdpMid,
-                                        candidate.sdpMLineIndex,
-                                        candidate.sdp
-                                ));
+                                .setValue(data)
+                                .addOnFailureListener(error ->
+                                        Log.e(TAG, "Could not publish ICE candidate", error)
+                                );
                     }
 
                     @Override
@@ -372,10 +438,21 @@ for (String url : turnUrls) {
                         MediaStreamTrack track = receiver.track();
 
                         if (track instanceof VideoTrack) {
-                            VideoTrack videoTrack = (VideoTrack) track;
+
+                            VideoTrack receivedTrack = (VideoTrack) track;
 
                             runOnUiThread(() -> {
-                                videoTrack.addSink(videoRenderer);
+                                if (disconnecting || peerConnection == null) {
+                                    return;
+                                }
+
+                                if (remoteVideoTrack != null) {
+                                    remoteVideoTrack.removeSink(videoRenderer);
+                                }
+
+                                remoteVideoTrack = receivedTrack;
+                                remoteVideoTrack.addSink(videoRenderer);
+
                                 setStatus("Receiving Sharer's screen");
                             });
                         }
@@ -385,14 +462,17 @@ for (String url : turnUrls) {
 
         if (peerConnection == null) {
             setStatus("Could not create WebRTC connection.");
+            resetSession();
             return;
         }
 
-        listenForOffer();
         listenForOwnerCandidates();
+        listenForOffer();
     }
 
     private void listenForOffer() {
+
+        if (roomRef == null) return;
 
         offerListener = new ValueEventListener() {
 
@@ -401,6 +481,8 @@ for (String url : turnUrls) {
 
                 if (!snapshot.exists()
                         || peerConnection == null
+                        || disconnecting
+                        || offerProcessing
                         || remoteDescriptionSet) {
                     return;
                 }
@@ -410,17 +492,25 @@ for (String url : turnUrls) {
 
                 if (sdp == null) return;
 
+                offerProcessing = true;
+
+                PeerConnection pc = peerConnection;
+
                 SessionDescription offer =
                         new SessionDescription(
                                 SessionDescription.Type.OFFER,
                                 sdp
                         );
 
-                peerConnection.setRemoteDescription(
+                pc.setRemoteDescription(
                         new SimpleSdpObserver() {
 
                             @Override
                             public void onSetSuccess() {
+
+                                if (disconnecting || peerConnection != pc) {
+                                    return;
+                                }
 
                                 remoteDescriptionSet = true;
                                 flushCandidates();
@@ -429,9 +519,10 @@ for (String url : turnUrls) {
 
                             @Override
                             public void onSetFailure(String error) {
-                                runOnUiThread(() ->
-                                        setStatus("Offer error: " + error)
-                                );
+                                Log.e(TAG, "Remote offer failed", new Exception(error));
+                                runOnUiThread(() -> {
+                                    setStatus("Offer error: " + error);
+                                });
                             }
                         },
                         offer
@@ -440,8 +531,8 @@ for (String url : turnUrls) {
 
             @Override
             public void onCancelled(DatabaseError error) {
-                setStatus("Offer listener error: " +
-                        error.getMessage());
+                setStatus("Offer listener failed.");
+                Log.e(TAG, "Offer listener", error.toException());
             }
         };
 
@@ -450,18 +541,29 @@ for (String url : turnUrls) {
 
     private void createAnswer() {
 
-        peerConnection.createAnswer(
+        PeerConnection pc = peerConnection;
+
+        if (pc == null || disconnecting || answerCreated) return;
+
+        answerCreated = true;
+
+        pc.createAnswer(
                 new SimpleSdpObserver() {
 
                     @Override
                     public void onCreateSuccess(
                             SessionDescription answer) {
 
-                        peerConnection.setLocalDescription(
+                        if (disconnecting || peerConnection != pc) return;
+
+                        pc.setLocalDescription(
                                 new SimpleSdpObserver() {
 
                                     @Override
                                     public void onSetSuccess() {
+
+                                        if (disconnecting || peerConnection != pc
+                                                || roomRef == null) return;
 
                                         roomRef.child("answer")
                                                 .setValue(
@@ -471,15 +573,11 @@ for (String url : turnUrls) {
                                                         )
                                                 )
                                                 .addOnSuccessListener(unused ->
-                                                        runOnUiThread(() ->
-                                                                setStatus("Answer sent. Connecting...")
-                                                        )
+                                                        setStatus("Answer sent. Connecting...")
                                                 )
                                                 .addOnFailureListener(error ->
-                                                        runOnUiThread(() ->
-                                                                setStatus("Answer failed: " +
-                                                                        error.getMessage())
-                                                        )
+                                                        setStatus("Answer failed: " +
+                                                                error.getMessage())
                                                 );
                                     }
 
@@ -495,6 +593,7 @@ for (String url : turnUrls) {
                     @Override
                     public void onCreateFailure(String error) {
                         setStatus("Could not create answer: " + error);
+                        Log.e(TAG, "Answer creation failed: " + error);
                     }
                 },
                 new MediaConstraints()
@@ -503,12 +602,16 @@ for (String url : turnUrls) {
 
     private void listenForOwnerCandidates() {
 
+        if (roomRef == null) return;
+
         candidateListener = new ChildEventListener() {
 
             @Override
             public void onChildAdded(
                     DataSnapshot snapshot,
                     String previousChildName) {
+
+                if (disconnecting || peerConnection == null) return;
 
                 String mid = snapshot.child("mid")
                         .getValue(String.class);
@@ -526,16 +629,25 @@ for (String url : turnUrls) {
                 IceCandidate iceCandidate =
                         new IceCandidate(mid, line, candidate);
 
-                if (!remoteDescriptionSet) {
-                    pendingCandidates.add(iceCandidate);
-                } else if (peerConnection != null) {
-                    peerConnection.addIceCandidate(iceCandidate);
+                synchronized (pendingCandidates) {
+
+                    if (!remoteDescriptionSet) {
+                        pendingCandidates.add(iceCandidate);
+                        return;
+                    }
+                }
+
+                boolean added = peerConnection.addIceCandidate(iceCandidate);
+
+                if (!added) {
+                    Log.w(TAG, "Could not add owner ICE candidate");
                 }
             }
 
             @Override
-            public void onChildChanged(DataSnapshot snapshot,
-                                       String previousChildName) {
+            public void onChildChanged(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
             }
 
             @Override
@@ -543,14 +655,15 @@ for (String url : turnUrls) {
             }
 
             @Override
-            public void onChildMoved(DataSnapshot snapshot,
-                                     String previousChildName) {
+            public void onChildMoved(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
             }
 
             @Override
             public void onCancelled(DatabaseError error) {
-                setStatus("ICE listener error: " +
-                        error.getMessage());
+                setStatus("ICE listener failed.");
+                Log.e(TAG, "ICE listener", error.toException());
             }
         };
 
@@ -560,63 +673,128 @@ for (String url : turnUrls) {
 
     private void flushCandidates() {
 
-        if (peerConnection == null) return;
+        PeerConnection pc = peerConnection;
 
-        for (IceCandidate candidate :
-                new ArrayList<>(pendingCandidates)) {
+        if (pc == null || disconnecting) return;
 
-            peerConnection.addIceCandidate(candidate);
+        List<IceCandidate> candidates;
+
+        synchronized (pendingCandidates) {
+            candidates = new ArrayList<>(pendingCandidates);
+            pendingCandidates.clear();
         }
 
-        pendingCandidates.clear();
+        int applied = 0;
+
+        for (IceCandidate candidate : candidates) {
+            if (pc.addIceCandidate(candidate)) {
+                applied++;
+            }
+        }
+
+        Log.d(TAG, "Applied queued candidates: "
+                + applied + "/" + candidates.size());
     }
 
-    
-private void disconnect() {
+    private void disconnect() {
 
-    cleanupConnection();
+        disconnecting = true;
 
-    if (roomId != null && activeUid != null) {
-        database.child("joinRequests")
-                .child(roomId)
-                .child(activeUid)
-                .removeValue();
+        cleanupConnection();
+
+        if (roomId != null && activeUid != null) {
+            database.child("joinRequests")
+                    .child(roomId)
+                    .child(activeUid)
+                    .removeValue()
+                    .addOnFailureListener(error ->
+                            Log.e(TAG, "Could not remove join request", error)
+                    );
+        }
+
+        resetSessionState();
+
+        setStatus("Disconnected");
+        connectButton.setEnabled(activeUid != null);
+        disconnectButton.setEnabled(false);
     }
 
-    setStatus("Disconnected");
-    connectButton.setEnabled(true);
-}
+    private void resetSession() {
 
+        disconnecting = true;
+
+        cleanupConnection();
+
+        if (roomId != null && activeUid != null) {
+            database.child("joinRequests")
+                    .child(roomId)
+                    .child(activeUid)
+                    .removeValue();
+        }
+
+        resetSessionState();
+
+        connectButton.setEnabled(activeUid != null);
+        disconnectButton.setEnabled(false);
+    }
+
+    private void resetSessionState() {
+
+        roomId = null;
+        roomRef = null;
+
+        connectionStarted = false;
+        remoteDescriptionSet = false;
+        offerProcessing = false;
+        answerCreated = false;
+        disconnecting = false;
+    }
 
     private void cleanupConnection() {
 
-        if (roomRef != null) {
+        DatabaseReference oldRoom = roomRef;
+
+        if (oldRoom != null) {
 
             if (metaListener != null) {
-                roomRef.child("meta")
+                oldRoom.child("meta")
                         .removeEventListener(metaListener);
+                metaListener = null;
             }
 
             if (offerListener != null) {
-                roomRef.child("offer")
+                oldRoom.child("offer")
                         .removeEventListener(offerListener);
+                offerListener = null;
             }
 
             if (candidateListener != null) {
-                roomRef.child("ownerCandidates")
+                oldRoom.child("ownerCandidates")
                         .removeEventListener(candidateListener);
+                candidateListener = null;
             }
         }
 
-        if (peerConnection != null) {
-            peerConnection.close();
-            peerConnection.dispose();
-            peerConnection = null;
+        if (remoteVideoTrack != null && videoRenderer != null) {
+            remoteVideoTrack.removeSink(videoRenderer);
+            remoteVideoTrack = null;
         }
 
-        pendingCandidates.clear();
-        remoteDescriptionSet = false;
-        connectionStarted = false;
+        PeerConnection oldPeer = peerConnection;
+        peerConnection = null;
+
+        if (oldPeer != null) {
+            try {
+                oldPeer.close();
+                oldPeer.dispose();
+            } catch (Exception e) {
+                Log.e(TAG, "Peer cleanup failed", e);
+            }
+        }
+
+        synchronized (pendingCandidates) {
+            pendingCandidates.clear();
+        }
 
         if (videoRenderer != null) {
             videoRenderer.clearImage();
@@ -624,23 +802,32 @@ private void disconnect() {
     }
 
     private void setStatus(String message) {
-        statusText.setText(message);
+        runOnUiThread(() -> {
+            if (statusText != null) {
+                statusText.setText(message);
+            }
+        });
     }
 
     @Override
     protected void onDestroy() {
+
+        disconnecting = true;
         cleanupConnection();
 
         if (videoRenderer != null && rendererInitialized) {
             videoRenderer.release();
+            rendererInitialized = false;
         }
 
         if (factory != null) {
             factory.dispose();
+            factory = null;
         }
 
         if (eglBase != null) {
             eglBase.release();
+            eglBase = null;
         }
 
         super.onDestroy();
@@ -693,9 +880,13 @@ private void disconnect() {
         public void onSetSuccess() {}
 
         @Override
-        public void onCreateFailure(String error) {}
+        public void onCreateFailure(String error) {
+            Log.e(TAG, "SDP creation error: " + error);
+        }
 
         @Override
-        public void onSetFailure(String error) {}
+        public void onSetFailure(String error) {
+            Log.e(TAG, "SDP setting error: " + error);
+        }
     }
 }
