@@ -80,48 +80,51 @@ public class WebRTCManager {
                     eglBase.getEglBaseContext()
             );
 
-            videoSource = factory.createVideoSource(true);
+            
+videoSource = factory.createVideoSource(true);
 
-            screenCapturer = new ScreenCapturerAndroid(
-                    permissionData,
-                    new android.media.projection.MediaProjection.Callback() {
-    @Override
-    public void onStop() {
-        Log.d(TAG, "MediaProjection stopped");
-        projectionStopped = true;
+screenCapturer = new ScreenCapturerAndroid(
+        permissionData,
+        new android.media.projection.MediaProjection.Callback() {
+            @Override
+            public void onStop() {
+                Log.d(TAG, "MediaProjection stopped");
+                projectionStopped = true;
 
-        SignalingListener listener = signalingListener;
-        if (listener != null) {
-            listener.onConnectionState("SCREEN_CAPTURE_STOPPED");
+                SignalingListener listener = signalingListener;
+                if (listener != null) {
+                    listener.onConnectionState("SCREEN_CAPTURE_STOPPED");
+                }
+            }
         }
-    }
+);
+
+screenCapturer.initialize(
+        surfaceTextureHelper,
+        appContext,
+        videoSource.getCapturerObserver()
+);
+
+DisplayMetrics metrics =
+        appContext.getResources().getDisplayMetrics();
+
+int width = metrics.widthPixels;
+int height = metrics.heightPixels;
+
+width -= width % 2;
+height -= height % 2;
+
+if (width <= 0 || height <= 0) {
+    throw new IllegalStateException(
+            "Invalid screen dimensions"
+    );
 }
 
-            screenCapturer.initialize(
-                    surfaceTextureHelper,
-                    appContext,
-                    videoSource.getCapturerObserver()
-            );
+videoTrack = factory.createVideoTrack(
+        "LiveAppScreen",
+        videoSource
+);
 
-            DisplayMetrics metrics =
-                    appContext.getResources().getDisplayMetrics();
-
-            int width = metrics.widthPixels;
-            int height = metrics.heightPixels;
-
-            width -= width % 2;
-            height -= height % 2;
-
-            if (width <= 0 || height <= 0) {
-                throw new IllegalStateException(
-                        "Invalid screen dimensions"
-                );
-            }
-
-            videoTrack = factory.createVideoTrack(
-                    "LiveAppScreen",
-                    videoSource
-            );
 
             videoTrack.setEnabled(true);
 
