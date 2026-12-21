@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
 import android.util.Log;
 import android.widget.Toast;
@@ -32,6 +33,8 @@ public class ScreenCaptureService extends Service {
     private DatabaseReference roomRef;
     private ValueEventListener answerListener;
     private ChildEventListener candidateListener;
+
+    private final Handler mainHandler = new Handler();
 
     @Override
     public void onCreate() {
@@ -72,8 +75,12 @@ public class ScreenCaptureService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
 
-        if (intent == null || webRTCManager != null) {
-            stopSelf();
+        if (webRTCManager != null) {
+            return START_NOT_STICKY;
+        }
+
+        if (intent == null) {
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
 
@@ -91,21 +98,21 @@ public class ScreenCaptureService extends Service {
         if (roomId == null || roomId.isEmpty()
                 || resultCode != android.app.Activity.RESULT_OK
                 || permissionData == null) {
-            stopSelf();
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                    NOTIFICATION_ID,
-                    createNotification(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            );
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification());
-        }
-
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                        NOTIFICATION_ID,
+                        createNotification(),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                );
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification());
+            }
+
             roomRef = FirebaseDatabase.getInstance()
                     .getReference("rooms")
                     .child(roomId);
@@ -146,16 +153,16 @@ public class ScreenCaptureService extends Service {
 
                 @Override
                 public void onConnectionState(String state) {
-    Log.d(TAG, "Sharer WebRTC connection state: " + state);
+                    Log.d(TAG, "Sharer WebRTC connection state: " + state);
 
-    new android.os.Handler(getMainLooper()).post(() -> {
-        Toast.makeText(
-                this,
-                "WebRTC: " + state,
-                Toast.LENGTH_SHORT
-        ).show();
-    });
-}
+                    mainHandler.post(() ->
+                            Toast.makeText(
+                                    ScreenCaptureService.this,
+                                    "WebRTC: " + state,
+                                    Toast.LENGTH_SHORT
+                            ).show()
+                    );
+                }
             });
 
             listenForControllerAnswer();
@@ -172,7 +179,7 @@ public class ScreenCaptureService extends Service {
 
         } catch (Exception e) {
             Log.e(TAG, "WebRTC startup failed", e);
-            stopSelf();
+            stopSelf(startId);
         }
 
         return START_NOT_STICKY;
@@ -267,6 +274,8 @@ public class ScreenCaptureService extends Service {
             webRTCManager.stopCapture();
             webRTCManager = null;
         }
+
+        mainHandler.removeCallbacksAndMessages(null);
 
         stopForeground(true);
         super.onDestroy();
