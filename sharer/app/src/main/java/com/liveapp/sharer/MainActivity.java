@@ -24,7 +24,8 @@ import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
-
+import android.provider.Settings;
+import android.text.TextUtils;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -132,6 +133,22 @@ layout.addView(remoteControlButton);
         setContentView(layout);
     }
 
+private boolean isAccessibilityServiceEnabled() {
+    String serviceName =
+            getPackageName() + "/" +
+            RemoteControlAccessibilityService.class.getName();
+
+    String enabledServices = Settings.Secure.getString(
+            getContentResolver(),
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    );
+
+    return enabledServices != null &&
+            enabledServices.toLowerCase().contains(
+                    serviceName.toLowerCase()
+            );
+}
+    
 private void openAccessibilitySettings() {
     try {
         Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
