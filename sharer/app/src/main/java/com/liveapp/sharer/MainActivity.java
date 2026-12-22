@@ -136,6 +136,19 @@ layout.addView(remoteControlButton);
         setContentView(layout);
     }
 
+private void openAccessibilitySettings() {
+    try {
+        Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        startActivity(intent);
+    } catch (Exception e) {
+        Toast.makeText(
+                this,
+                "Could not open Accessibility Settings.",
+                Toast.LENGTH_LONG
+        ).show();
+    }
+}
+    
     private void signInAnonymously() {
 
         FirebaseAuth.getInstance()
