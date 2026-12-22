@@ -174,6 +174,16 @@ layout.addView(remoteControlButton);
         waitingForApproval = false;
         approvalDialogOpen = false;
         sharingStarted = false;
+        remoteControlEnabled = false;
+
+if (remoteControlStatus != null) {
+    remoteControlStatus.setText("Remote assistance: OFF");
+    remoteControlStatus.setTextColor(0xFFFF7777);
+}
+
+if (remoteControlButton != null) {
+    remoteControlButton.setText("Enable Remote Assistance");
+}
 
         shareButton.setEnabled(false);
         copyButton.setVisibility(android.view.View.GONE);
