@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
 
     private float touchStartX;
     private float touchStartY;
+    private boolean touchStarted = false;
 
     private FirebaseAuth auth;
     private DatabaseReference database;
@@ -57,6 +58,9 @@ public class MainActivity extends Activity {
     private volatile int remoteVideoWidth = 0;
     private volatile int remoteVideoHeight = 0;
 
+    private volatile boolean videoReady = false;
+    private volatile boolean iceConnected = false;
+
     private final VideoSink sizeObserver = frame -> {
         remoteVideoWidth = frame.getRotatedWidth();
         remoteVideoHeight = frame.getRotatedHeight();
@@ -66,6 +70,7 @@ public class MainActivity extends Activity {
             new ArrayList<>();
 
     private volatile boolean remoteDescriptionSet = false;
+
     private boolean connectionStarted = false;
     private boolean offerProcessing = false;
     private boolean answerCreated = false;
@@ -113,22 +118,22 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 24, 24, 24);
+        root.setPadding(16, 16, 16, 16);
         root.setBackgroundColor(Color.rgb(12, 14, 20));
 
         TextView heading = new TextView(this);
         heading.setText("LiveApp");
-        heading.setTextSize(30);
+        heading.setTextSize(28);
         heading.setTextColor(Color.WHITE);
         heading.setGravity(Gravity.CENTER);
-        heading.setPadding(0, 20, 0, 30);
+        heading.setPadding(0, 12, 0, 18);
 
         pairingInput = new EditText(this);
         pairingInput.setSingleLine(true);
         pairingInput.setHint("Enter pairing ID");
         pairingInput.setTextColor(Color.WHITE);
         pairingInput.setHintTextColor(Color.GRAY);
-        pairingInput.setPadding(20, 18, 20, 18);
+        pairingInput.setPadding(20, 14, 20, 14);
         pairingInput.setBackgroundColor(Color.rgb(35, 38, 48));
 
         connectButton = new Button(this);
@@ -141,10 +146,10 @@ public class MainActivity extends Activity {
 
         statusText = new TextView(this);
         statusText.setText("Starting LiveApp...");
-        statusText.setTextSize(15);
+        statusText.setTextSize(14);
         statusText.setTextColor(Color.LTGRAY);
         statusText.setGravity(Gravity.CENTER);
-        statusText.setPadding(0, 18, 0, 18);
+        statusText.setPadding(0, 10, 0, 10);
 
         videoContainer = new FrameLayout(this);
         videoContainer.setBackgroundColor(Color.BLACK);
@@ -156,7 +161,7 @@ public class MainActivity extends Activity {
                         1
                 );
 
-        videoParams.setMargins(0, 12, 0, 12);
+        videoParams.setMargins(0, 8, 0, 8);
 
         root.addView(heading);
         root.addView(pairingInput);
@@ -205,6 +210,8 @@ public class MainActivity extends Activity {
 
         videoRenderer.setEnableHardwareScaler(true);
         videoRenderer.setMirror(false);
+
+        // FIT displays the complete Sharer screen without cropping.
         videoRenderer.setScalingType(
                 RendererCommon.ScalingType.SCALE_ASPECT_FIT
         );
@@ -230,41 +237,60 @@ public class MainActivity extends Activity {
 
         touchOverlay.setOnTouchListener((view, event) -> {
 
-            switch (event.getAction()) {
+            switch (event.getActionMasked()) {
 
-                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_DOWN: {
 
-                    float[] startPoint =
-                            mapToVideo(event.getX(), event.getY());
+                    touchStarted = false;
 
-                    if (startPoint == null) {
+                    if (!videoReady || !iceConnected) {
                         return true;
                     }
 
-                    touchStartX = startPoint[0];
-                    touchStartY = startPoint[1];
+                    float[] point =
+                            mapToVideo(event.getX(), event.getY());
+
+                    if (point == null) {
+                        return true;
+                    }
+
+                    touchStartX = point[0];
+                    touchStartY = point[1];
+                    touchStarted = true;
 
                     return true;
+                }
 
                 case MotionEvent.ACTION_MOVE:
                     return true;
 
-                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_UP: {
 
-                    float[] endPoint =
-                            mapToVideo(event.getX(), event.getY());
-
-                    if (endPoint == null) {
+                    if (!touchStarted) {
                         return true;
                     }
 
-                    float startX = touchStartX;
-                    float startY = touchStartY;
-                    float endX = endPoint[0];
-                    float endY = endPoint[1];
+                    touchStarted = false;
 
-                    float distanceX = Math.abs(endX - startX);
-                    float distanceY = Math.abs(endY - startY);
+                    if (!videoReady || !iceConnected) {
+                        return true;
+                    }
+
+                    float[] point =
+                            mapToVideo(event.getX(), event.getY());
+
+                    if (point == null) {
+                        return true;
+                    }
+
+                    float endX = point[0];
+                    float endY = point[1];
+
+                    float distanceX =
+                            Math.abs(endX - touchStartX);
+
+                    float distanceY =
+                            Math.abs(endY - touchStartY);
 
                     String type =
                             (distanceX > 0.015f || distanceY > 0.015f)
@@ -273,19 +299,22 @@ public class MainActivity extends Activity {
 
                     sendTouchCommand(
                             type,
-                            startX,
-                            startY,
+                            touchStartX,
+                            touchStartY,
                             endX,
                             endY
                     );
 
                     return true;
+                }
 
                 case MotionEvent.ACTION_CANCEL:
+                    touchStarted = false;
+                    return true;
+
+                default:
                     return true;
             }
-
-            return true;
         });
 
         rendererInitialized = true;
@@ -304,8 +333,11 @@ public class MainActivity extends Activity {
             return null;
         }
 
-        float videoAspect = (float) frameWidth / frameHeight;
-        float viewAspect = (float) viewWidth / viewHeight;
+        float videoAspect =
+                (float) frameWidth / frameHeight;
+
+        float viewAspect =
+                (float) viewWidth / viewHeight;
 
         float displayedWidth;
         float displayedHeight;
@@ -313,25 +345,37 @@ public class MainActivity extends Activity {
         float offsetY;
 
         if (videoAspect > viewAspect) {
+
             displayedWidth = viewWidth;
             displayedHeight = viewWidth / videoAspect;
+
             offsetX = 0;
             offsetY = (viewHeight - displayedHeight) / 2f;
+
         } else {
+
             displayedHeight = viewHeight;
             displayedWidth = viewHeight * videoAspect;
+
             offsetX = (viewWidth - displayedWidth) / 2f;
             offsetY = 0;
         }
 
+        // Ignore touches in the black letterbox areas.
         if (x < offsetX || x > offsetX + displayedWidth
                 || y < offsetY || y > offsetY + displayedHeight) {
             return null;
         }
 
+        float normalizedX =
+                (x - offsetX) / displayedWidth;
+
+        float normalizedY =
+                (y - offsetY) / displayedHeight;
+
         return new float[] {
-                clamp((x - offsetX) / displayedWidth),
-                clamp((y - offsetY) / displayedHeight)
+                clamp(normalizedX),
+                clamp(normalizedY)
         };
     }
 
@@ -348,6 +392,8 @@ public class MainActivity extends Activity {
     ) {
 
         if (!connectionStarted
+                || !videoReady
+                || !iceConnected
                 || disconnecting
                 || roomRef == null
                 || peerConnection == null
@@ -458,6 +504,7 @@ public class MainActivity extends Activity {
 
                 } else if ("waiting".equals(status)) {
                     setStatus("Waiting for Sharer approval...");
+
                 } else if ("rejected".equals(status)) {
                     setStatus("Connection request rejected.");
                     resetSession();
@@ -482,8 +529,10 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Enter your NEW private TURN credentials here.
-        // Do not paste them into chat or publish them in a public repository.
+        /*
+         * Enter freshly generated Metered credentials privately here.
+         * Never publish real credentials in a public repository.
+         */
         String turnUsername = "b8f1a70f0c881240f1becb55";
         String turnPassword = "pOLac957Aup5ca4h";
 
@@ -504,6 +553,7 @@ public class MainActivity extends Activity {
         };
 
         for (String url : turnUrls) {
+
             servers.add(
                     PeerConnection.IceServer.builder(url)
                             .setUsername(turnUsername)
@@ -532,20 +582,29 @@ public class MainActivity extends Activity {
                         Log.d(TAG, "ICE connection: " + state);
 
                         runOnUiThread(() -> {
+
                             if (disconnecting) return;
 
-                            setStatus("Connection: " + state);
+                            iceConnected =
+                                    state == PeerConnection.IceConnectionState.CONNECTED
+                                    || state == PeerConnection.IceConnectionState.COMPLETED;
 
-                            if (state ==
-                                    PeerConnection.IceConnectionState.CONNECTED
-                                    || state ==
-                                    PeerConnection.IceConnectionState.COMPLETED) {
-                                setStatus("Connected. Receiving screen...");
+                            if (iceConnected && videoReady) {
+                                setStatus("Connected. Receiving Sharer's screen.");
+                            } else if (iceConnected) {
+                                setStatus("Connected. Waiting for screen video...");
+                            } else {
+                                setStatus("Connection: " + state);
                             }
 
                             if (state ==
                                     PeerConnection.IceConnectionState.FAILED) {
                                 setStatus("Connection failed. Disconnect and try again.");
+                            }
+
+                            if (state ==
+                                    PeerConnection.IceConnectionState.DISCONNECTED) {
+                                setStatus("Connection interrupted. Waiting for recovery...");
                             }
                         });
                     }
@@ -610,9 +669,11 @@ public class MainActivity extends Activity {
 
                         if (track instanceof VideoTrack) {
 
-                            VideoTrack receivedTrack = (VideoTrack) track;
+                            VideoTrack receivedTrack =
+                                    (VideoTrack) track;
 
                             runOnUiThread(() -> {
+
                                 if (disconnecting || peerConnection == null) {
                                     return;
                                 }
@@ -624,10 +685,19 @@ public class MainActivity extends Activity {
 
                                 remoteVideoTrack = receivedTrack;
 
+                                remoteVideoWidth = 0;
+                                remoteVideoHeight = 0;
+
                                 remoteVideoTrack.addSink(videoRenderer);
                                 remoteVideoTrack.addSink(sizeObserver);
 
-                                setStatus("Receiving Sharer's screen");
+                                videoReady = true;
+
+                                if (iceConnected) {
+                                    setStatus("Connected. Receiving Sharer's screen.");
+                                } else {
+                                    setStatus("Screen video received. Establishing connection...");
+                                }
                             });
                         }
                     }
@@ -693,8 +763,12 @@ public class MainActivity extends Activity {
 
                             @Override
                             public void onSetFailure(String error) {
-                                Log.e(TAG, "Remote offer failed", new Exception(error));
+
+                                Log.e(TAG, "Remote offer failed",
+                                        new Exception(error));
+
                                 offerProcessing = false;
+
                                 runOnUiThread(() ->
                                         setStatus("Offer error: " + error)
                                 );
@@ -737,8 +811,11 @@ public class MainActivity extends Activity {
                                     @Override
                                     public void onSetSuccess() {
 
-                                        if (disconnecting || peerConnection != pc
-                                                || roomRef == null) return;
+                                        if (disconnecting
+                                                || peerConnection != pc
+                                                || roomRef == null) {
+                                            return;
+                                        }
 
                                         roomRef.child("answer")
                                                 .setValue(
@@ -813,7 +890,8 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                boolean added = peerConnection.addIceCandidate(iceCandidate);
+                boolean added =
+                        peerConnection.addIceCandidate(iceCandidate);
 
                 if (!added) {
                     Log.w(TAG, "Could not add owner ICE candidate");
@@ -879,6 +957,7 @@ public class MainActivity extends Activity {
         cleanupConnection();
 
         if (roomId != null && activeUid != null) {
+
             database.child("joinRequests")
                     .child(roomId)
                     .child(activeUid)
@@ -891,6 +970,7 @@ public class MainActivity extends Activity {
         resetSessionState();
 
         setStatus("Disconnected");
+
         connectButton.setEnabled(activeUid != null);
         disconnectButton.setEnabled(false);
     }
@@ -923,6 +1003,11 @@ public class MainActivity extends Activity {
         remoteDescriptionSet = false;
         offerProcessing = false;
         answerCreated = false;
+
+        videoReady = false;
+        iceConnected = false;
+        touchStarted = false;
+
         disconnecting = false;
     }
 
@@ -960,6 +1045,10 @@ public class MainActivity extends Activity {
         remoteVideoWidth = 0;
         remoteVideoHeight = 0;
 
+        videoReady = false;
+        iceConnected = false;
+        touchStarted = false;
+
         PeerConnection oldPeer = peerConnection;
         peerConnection = null;
 
@@ -982,6 +1071,7 @@ public class MainActivity extends Activity {
     }
 
     private void setStatus(String message) {
+
         runOnUiThread(() -> {
             if (statusText != null) {
                 statusText.setText(message);
@@ -993,6 +1083,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
 
         disconnecting = true;
+
         cleanupConnection();
 
         if (videoRenderer != null && rendererInitialized) {
@@ -1014,6 +1105,7 @@ public class MainActivity extends Activity {
     }
 
     public static class RequestData {
+
         public long createdAt;
         public String status;
 
@@ -1026,13 +1118,18 @@ public class MainActivity extends Activity {
     }
 
     public static class CandidateData {
+
         public String mid;
         public int line;
         public String candidate;
 
         public CandidateData() {}
 
-        public CandidateData(String mid, int line, String candidate) {
+        public CandidateData(
+                String mid,
+                int line,
+                String candidate) {
+
             this.mid = mid;
             this.line = line;
             this.candidate = candidate;
@@ -1040,6 +1137,7 @@ public class MainActivity extends Activity {
     }
 
     public static class DescriptionData {
+
         public String type;
         public String sdp;
 
@@ -1054,10 +1152,12 @@ public class MainActivity extends Activity {
     private static class SimpleSdpObserver implements SdpObserver {
 
         @Override
-        public void onCreateSuccess(SessionDescription description) {}
+        public void onCreateSuccess(SessionDescription description) {
+        }
 
         @Override
-        public void onSetSuccess() {}
+        public void onSetSuccess() {
+        }
 
         @Override
         public void onCreateFailure(String error) {
