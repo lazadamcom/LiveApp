@@ -1,7 +1,10 @@
+
 package com.liveapp.controller;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -26,6 +29,9 @@ import java.util.List;
 public class MainActivity extends Activity {
 
     private static final String TAG = "LiveAppController";
+    private static final long DISCONNECT_GRACE_MS = 5000;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
 
     private EditText pairingInput;
     private TextView statusText;
@@ -59,6 +65,7 @@ public class MainActivity extends Activity {
 
     private volatile boolean videoReady = false;
     private volatile boolean iceConnected = false;
+    private volatile boolean remoteDescriptionSet = false;
 
     private final VideoSink sizeObserver = frame -> {
         remoteVideoWidth = frame.getRotatedWidth();
@@ -67,8 +74,6 @@ public class MainActivity extends Activity {
 
     private final List<IceCandidate> pendingCandidates =
             new ArrayList<>();
-
-    private volatile boolean remoteDescriptionSet = false;
 
     private boolean connectionStarted = false;
     private boolean offerProcessing = false;
@@ -79,6 +84,12 @@ public class MainActivity extends Activity {
     private String roomId;
     private String activeUid;
     private String activeSessionId;
+
+    private final Runnable disconnectStatusRunnable = () -> {
+        if (!disconnecting && connectionStarted && !iceConnected) {
+            setStatus("Connection interrupted. Waiting for Sharer recovery...");
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -202,7 +213,6 @@ public class MainActivity extends Activity {
                 .createPeerConnectionFactory();
 
         videoRenderer = new SurfaceViewRenderer(this);
-
         videoRenderer.init(eglBase.getEglBaseContext(), null);
         videoRenderer.setEnableHardwareScaler(true);
         videoRenderer.setMirror(false);
@@ -462,17 +472,33 @@ public class MainActivity extends Activity {
                     }
 
                     if (!connectionStarted) {
+
                         activeSessionId = sessionId;
                         connectionStarted = true;
+
                         setStatus("Approved. Connecting...");
                         startPeerConnection();
+
                     } else if (!sessionId.equals(activeSessionId)) {
-                        setStatus("Sharer session changed. Disconnect and reconnect.");
+
+                        Log.i(TAG, "New Sharer session detected.");
+
+                        setStatus("Sharer restarted. Reconnecting...");
+
+                        cleanupPeerConnection();
+
+                        activeSessionId = sessionId;
+                        connectionStarted = true;
+
+                        startPeerConnection();
                     }
 
                 } else if ("waiting".equals(status)) {
+
                     setStatus("Waiting for Sharer approval...");
+
                 } else if ("rejected".equals(status)) {
+
                     setStatus("Connection request rejected.");
                     resetSession();
                 }
@@ -496,12 +522,15 @@ public class MainActivity extends Activity {
             return;
         }
 
-        /*
-         * Replace these placeholders privately with freshly rotated
-         * Metered TURN credentials. Never commit real credentials.
-         */
-        String turnUsername = "b8f1a70f0c881240f1becb55";
-        String turnPassword = "pOLac957Aup5ca4h";
+        if (peerConnection != null) {
+            cleanupPeerConnection();
+        }
+
+        offerProcessing = false;
+        answerCreated = false;
+        remoteDescriptionSet = false;
+        videoReady = false;
+        iceConnected = false;
 
         List<PeerConnection.IceServer> servers = new ArrayList<>();
 
@@ -510,6 +539,16 @@ public class MainActivity extends Activity {
                         "stun:stun.relay.metered.ca:80"
                 ).createIceServer()
         );
+
+        String turnUsername = BuildConfig.METERED_TURN_USERNAME;
+        String turnPassword = BuildConfig.METERED_TURN_CREDENTIAL;
+
+        if (turnUsername == null || turnUsername.trim().isEmpty()
+                || turnPassword == null || turnPassword.trim().isEmpty()) {
+            setStatus("TURN credentials missing. Check GitHub Actions Secrets.");
+            Log.e(TAG, "TURN credentials were not injected into BuildConfig.");
+            return;
+        }
 
         String[] turnUrls = {
                 "turn:standard.relay.metered.ca:80",
@@ -554,22 +593,40 @@ public class MainActivity extends Activity {
                                     state == PeerConnection.IceConnectionState.CONNECTED
                                     || state == PeerConnection.IceConnectionState.COMPLETED;
 
-                            if (iceConnected && videoReady) {
-                                setStatus("Connected. Receiving Sharer's screen.");
-                            } else if (iceConnected) {
-                                setStatus("Connected. Waiting for screen video...");
-                            } else {
-                                setStatus("Connection: " + state);
-                            }
+                            if (iceConnected) {
 
-                            if (state ==
-                                    PeerConnection.IceConnectionState.FAILED) {
-                                setStatus("Connection failed. Disconnect and reconnect.");
-                            }
+                                handler.removeCallbacks(disconnectStatusRunnable);
 
-                            if (state ==
+                                setStatus(videoReady
+                                        ? "Connected. Receiving Sharer's screen."
+                                        : "Connected. Waiting for screen video...");
+
+                            } else if (state ==
                                     PeerConnection.IceConnectionState.DISCONNECTED) {
+
                                 setStatus("Connection interrupted. Waiting for recovery...");
+
+                                handler.removeCallbacks(disconnectStatusRunnable);
+                                handler.postDelayed(
+                                        disconnectStatusRunnable,
+                                        DISCONNECT_GRACE_MS
+                                );
+
+                            } else if (state ==
+                                    PeerConnection.IceConnectionState.FAILED) {
+
+                                setStatus("Connection failed. Waiting for Sharer to restart...");
+
+                                handler.removeCallbacks(disconnectStatusRunnable);
+
+                            } else if (state ==
+                                    PeerConnection.IceConnectionState.CLOSED) {
+
+                                setStatus("Connection closed.");
+
+                            } else {
+
+                                setStatus("Connection: " + state);
                             }
                         });
                     }
@@ -668,7 +725,7 @@ public class MainActivity extends Activity {
 
         if (peerConnection == null) {
             setStatus("Could not create WebRTC connection.");
-            resetSession();
+            Log.e(TAG, "PeerConnection creation returned null.");
             return;
         }
 
@@ -678,7 +735,7 @@ public class MainActivity extends Activity {
 
     private void listenForOffer() {
 
-        if (roomRef == null) return;
+        if (roomRef == null || peerConnection == null) return;
 
         offerListener = new ValueEventListener() {
 
@@ -854,7 +911,9 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                if (!peerConnection.addIceCandidate(iceCandidate)) {
+                PeerConnection pc = peerConnection;
+
+                if (pc != null && !pc.addIceCandidate(iceCandidate)) {
                     Log.w(TAG, "Could not add owner ICE candidate");
                 }
             }
@@ -920,6 +979,72 @@ public class MainActivity extends Activity {
                 + applied + "/" + candidates.size());
     }
 
+    private void cleanupPeerConnection() {
+
+        handler.removeCallbacks(disconnectStatusRunnable);
+
+        DatabaseReference currentRoom = roomRef;
+
+        if (currentRoom != null) {
+
+            if (offerListener != null) {
+                currentRoom.child("offer").removeEventListener(offerListener);
+                offerListener = null;
+            }
+
+            if (candidateListener != null) {
+                currentRoom.child("ownerCandidates")
+                        .removeEventListener(candidateListener);
+                candidateListener = null;
+            }
+        }
+
+        if (remoteVideoTrack != null) {
+            remoteVideoTrack.removeSink(videoRenderer);
+            remoteVideoTrack.removeSink(sizeObserver);
+            remoteVideoTrack = null;
+        }
+
+        remoteVideoWidth = 0;
+        remoteVideoHeight = 0;
+        videoReady = false;
+        iceConnected = false;
+        remoteDescriptionSet = false;
+        offerProcessing = false;
+        answerCreated = false;
+        touchStarted = false;
+
+        PeerConnection oldPeer = peerConnection;
+        peerConnection = null;
+
+        if (oldPeer != null) {
+            try {
+                oldPeer.close();
+                oldPeer.dispose();
+            } catch (Exception e) {
+                Log.e(TAG, "Peer cleanup failed", e);
+            }
+        }
+
+        synchronized (pendingCandidates) {
+            pendingCandidates.clear();
+        }
+
+        if (videoRenderer != null) {
+            videoRenderer.clearImage();
+        }
+    }
+
+    private void cleanupConnection() {
+
+        if (roomRef != null && metaListener != null) {
+            roomRef.child("meta").removeEventListener(metaListener);
+            metaListener = null;
+        }
+
+        cleanupPeerConnection();
+    }
+
     private void disconnect() {
 
         disconnecting = true;
@@ -977,62 +1102,6 @@ public class MainActivity extends Activity {
         touchStarted = false;
 
         disconnecting = false;
-    }
-
-    private void cleanupConnection() {
-
-        DatabaseReference oldRoom = roomRef;
-
-        if (oldRoom != null) {
-
-            if (metaListener != null) {
-                oldRoom.child("meta").removeEventListener(metaListener);
-                metaListener = null;
-            }
-
-            if (offerListener != null) {
-                oldRoom.child("offer").removeEventListener(offerListener);
-                offerListener = null;
-            }
-
-            if (candidateListener != null) {
-                oldRoom.child("ownerCandidates")
-                        .removeEventListener(candidateListener);
-                candidateListener = null;
-            }
-        }
-
-        if (remoteVideoTrack != null) {
-            remoteVideoTrack.removeSink(videoRenderer);
-            remoteVideoTrack.removeSink(sizeObserver);
-            remoteVideoTrack = null;
-        }
-
-        remoteVideoWidth = 0;
-        remoteVideoHeight = 0;
-        videoReady = false;
-        iceConnected = false;
-        touchStarted = false;
-
-        PeerConnection oldPeer = peerConnection;
-        peerConnection = null;
-
-        if (oldPeer != null) {
-            try {
-                oldPeer.close();
-                oldPeer.dispose();
-            } catch (Exception e) {
-                Log.e(TAG, "Peer cleanup failed", e);
-            }
-        }
-
-        synchronized (pendingCandidates) {
-            pendingCandidates.clear();
-        }
-
-        if (videoRenderer != null) {
-            videoRenderer.clearImage();
-        }
     }
 
     private void setStatus(String message) {
