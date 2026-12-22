@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remote_control_description">Allows LiveApp to perform screen gestures only while the phone owner has explicitly enabled remote control.</string>
+</resources>
