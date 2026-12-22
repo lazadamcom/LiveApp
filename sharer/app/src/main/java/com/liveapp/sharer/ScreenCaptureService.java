@@ -24,6 +24,7 @@ import com.google.firebase.database.ValueEventListener;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public class ScreenCaptureService extends Service {
 
@@ -40,6 +41,8 @@ public class ScreenCaptureService extends Service {
     private ChildEventListener controlCommandListener;
 
     private final Handler mainHandler = new Handler();
+
+    private String sessionId;
 
     @Override
     public void onCreate() {
@@ -122,6 +125,36 @@ public class ScreenCaptureService extends Service {
                     .getReference("rooms")
                     .child(roomId);
 
+            sessionId = UUID.randomUUID().toString();
+
+            Map<String, Object> sessionUpdate = new HashMap<>();
+            sessionUpdate.put("sessionId", sessionId);
+
+            roomRef.child("meta")
+                    .updateChildren(sessionUpdate)
+                    .addOnSuccessListener(unused ->
+                            startWebRTC(permissionData, startId))
+                    .addOnFailureListener(error -> {
+                        Log.e(TAG, "Could not initialise session ID", error);
+                        stopSelf(startId);
+                    });
+
+        } catch (Exception e) {
+            Log.e(TAG, "WebRTC startup failed", e);
+            stopSelf(startId);
+        }
+
+        return START_NOT_STICKY;
+    }
+
+    private void startWebRTC(Intent permissionData, int startId) {
+
+        if (roomRef == null || sessionId == null) {
+            stopSelf(startId);
+            return;
+        }
+
+        try {
             webRTCManager = new WebRTCManager();
 
             webRTCManager.setSignalingListener(
@@ -129,36 +162,54 @@ public class ScreenCaptureService extends Service {
 
                 @Override
                 public void onLocalDescription(String type, String sdp) {
-                    String path = type.equals("offer") ? "offer" : "answer";
+
+                    if (roomRef == null || sessionId == null) return;
 
                     Map<String, Object> description = new HashMap<>();
                     description.put("type", type);
                     description.put("sdp", sdp);
+                    description.put("sessionId", sessionId);
 
-                    roomRef.child(path).setValue(description)
+                    String path = type.equals("offer")
+                            ? "offer"
+                            : "answer";
+
+                    roomRef.child(path)
+                            .setValue(description)
                             .addOnFailureListener(error ->
-                                    Log.e(TAG, "Could not publish " + type, error));
+                                    Log.e(TAG,
+                                            "Could not publish " + type,
+                                            error));
                 }
 
                 @Override
                 public void onLocalIceCandidate(
-                        String mid, int line, String candidate) {
+                        String mid,
+                        int line,
+                        String candidate) {
+
+                    if (roomRef == null || sessionId == null) return;
 
                     Map<String, Object> data = new HashMap<>();
                     data.put("mid", mid);
                     data.put("line", line);
                     data.put("candidate", candidate);
+                    data.put("sessionId", sessionId);
 
                     roomRef.child("ownerCandidates")
                             .push()
                             .setValue(data)
                             .addOnFailureListener(error ->
-                                    Log.e(TAG, "Could not publish ICE candidate", error));
+                                    Log.e(TAG,
+                                            "Could not publish ICE candidate",
+                                            error));
                 }
 
                 @Override
                 public void onConnectionState(String state) {
-                    Log.d(TAG, "Sharer WebRTC connection state: " + state);
+
+                    Log.d(TAG,
+                            "Sharer WebRTC connection state: " + state);
 
                     if ("SCREEN_CAPTURE_STOPPED".equals(state)) {
                         mainHandler.post(() -> {
@@ -200,8 +251,6 @@ public class ScreenCaptureService extends Service {
             Log.e(TAG, "WebRTC startup failed", e);
             stopSelf(startId);
         }
-
-        return START_NOT_STICKY;
     }
 
     private void listenForControllerAnswer() {
@@ -210,7 +259,16 @@ public class ScreenCaptureService extends Service {
 
             @Override
             public void onDataChange(DataSnapshot snapshot) {
+
                 if (webRTCManager == null || !snapshot.exists()) return;
+
+                String answerSession =
+                        snapshot.child("sessionId").getValue(String.class);
+
+                if (sessionId == null || !sessionId.equals(answerSession)) {
+                    Log.d(TAG, "Ignored answer from an old session.");
+                    return;
+                }
 
                 String sdp = snapshot.child("sdp").getValue(String.class);
 
@@ -239,6 +297,13 @@ public class ScreenCaptureService extends Service {
 
                 if (webRTCManager == null) return;
 
+                String candidateSession =
+                        snapshot.child("sessionId").getValue(String.class);
+
+                if (sessionId == null || !sessionId.equals(candidateSession)) {
+                    return;
+                }
+
                 String mid = snapshot.child("mid").getValue(String.class);
                 String candidate = snapshot.child("candidate")
                         .getValue(String.class);
@@ -247,7 +312,9 @@ public class ScreenCaptureService extends Service {
 
                 if (mid != null && candidate != null && line != null) {
                     webRTCManager.addRemoteIceCandidate(
-                            mid, line.intValue(), candidate
+                            mid,
+                            line.intValue(),
+                            candidate
                     );
                 }
             }
@@ -270,7 +337,9 @@ public class ScreenCaptureService extends Service {
 
             @Override
             public void onCancelled(DatabaseError error) {
-                Log.e(TAG, "Candidate listener failed", error.toException());
+                Log.e(TAG,
+                        "Candidate listener failed",
+                        error.toException());
             }
         };
 
@@ -288,6 +357,13 @@ public class ScreenCaptureService extends Service {
                     String previousChildName) {
 
                 if (webRTCManager == null || roomRef == null) return;
+
+                String commandSession =
+                        snapshot.child("sessionId").getValue(String.class);
+
+                if (sessionId == null || !sessionId.equals(commandSession)) {
+                    return;
+                }
 
                 String type = snapshot.child("type")
                         .getValue(String.class);
@@ -309,8 +385,8 @@ public class ScreenCaptureService extends Service {
                     return;
                 }
 
-                long timestamp = createdAt.longValue();
-                long age = System.currentTimeMillis() - timestamp;
+                long age = System.currentTimeMillis()
+                        - createdAt.longValue();
 
                 if (age < -5000 || age > COMMAND_MAX_AGE_MS) {
                     Log.w(TAG, "Ignored expired control command.");
@@ -362,7 +438,8 @@ public class ScreenCaptureService extends Service {
 
             @Override
             public void onCancelled(DatabaseError error) {
-                Log.e(TAG, "Control command listener failed",
+                Log.e(TAG,
+                        "Control command listener failed",
                         error.toException());
             }
         };
@@ -394,12 +471,13 @@ public class ScreenCaptureService extends Service {
             float x,
             float y,
             float x2,
-            float y2
-    ) {
+            float y2) {
 
         DatabaseReference activeRoom = roomRef;
+        String activeSession = sessionId;
 
-        if (activeRoom == null || webRTCManager == null) return;
+        if (activeRoom == null || webRTCManager == null
+                || activeSession == null) return;
 
         activeRoom.child("meta")
                 .addListenerForSingleValueEvent(
@@ -410,6 +488,7 @@ public class ScreenCaptureService extends Service {
 
                         if (roomRef != activeRoom
                                 || webRTCManager == null
+                                || !activeSession.equals(sessionId)
                                 || !snapshot.exists()) {
                             return;
                         }
@@ -429,16 +508,23 @@ public class ScreenCaptureService extends Service {
                         String status = snapshot.child("status")
                                 .getValue(String.class);
 
+                        String savedSession =
+                                snapshot.child("sessionId")
+                                        .getValue(String.class);
+
                         if (!currentUser.getUid().equals(ownerUid)
                                 || !controllerUid.equals(approvedControllerUid)
-                                || !"approved".equals(status)) {
+                                || !"approved".equals(status)
+                                || !activeSession.equals(savedSession)) {
 
-                            Log.w(TAG, "Rejected unapproved control command.");
+                            Log.w(TAG,
+                                    "Rejected unapproved or stale command.");
                             return;
                         }
 
                         if (!RemoteControlAccessibilityService.isAvailable()) {
-                            Log.w(TAG, "Accessibility service is unavailable.");
+                            Log.w(TAG,
+                                    "Accessibility service is unavailable.");
                             return;
                         }
 
@@ -451,12 +537,14 @@ public class ScreenCaptureService extends Service {
                                         y2
                                 );
 
-                        Log.d(TAG, "Remote gesture result: " + dispatched);
+                        Log.d(TAG,
+                                "Remote gesture result: " + dispatched);
                     }
 
                     @Override
                     public void onCancelled(DatabaseError error) {
-                        Log.e(TAG, "Could not verify control permission",
+                        Log.e(TAG,
+                                "Could not verify control permission",
                                 error.toException());
                     }
                 });
