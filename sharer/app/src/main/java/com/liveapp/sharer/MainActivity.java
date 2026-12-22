@@ -504,6 +504,25 @@ if (remoteControlButton != null) {
         android.util.Log.e(TAG, message, error);
     }
 
+@Override
+protected void onResume() {
+    super.onResume();
+
+    if (remoteControlStatus != null) {
+        if (isAccessibilityServiceEnabled()) {
+            remoteControlStatus.setText(
+                    "Accessibility permission: ENABLED"
+            );
+            remoteControlStatus.setTextColor(0xFF66CC88);
+        } else {
+            remoteControlStatus.setText(
+                    "Accessibility permission: NOT ENABLED"
+            );
+            remoteControlStatus.setTextColor(0xFFFF7777);
+        }
+    }
+}
+    
     @Override
     protected void onDestroy() {
 
