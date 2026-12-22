@@ -236,7 +236,7 @@ public class MainActivity extends Activity {
 
                 case MotionEvent.ACTION_DOWN:
 
-                    touchStartX = clamp(touchStartX = x);
+                    touchStartX = clamp(x);
                     touchStartY = clamp(y);
 
                     return true;
@@ -429,8 +429,8 @@ public class MainActivity extends Activity {
 
         // Insert your NEW private Metered credentials here.
         // Do not publish or share the actual values.
-        String turnUsername = "YOUR_TURN_USERNAME";
-        String turnPassword = "YOUR_TURN_PASSWORD";
+        String turnUsername = "b8f1a70f0c881240f1becb55";
+        String turnPassword = "pOLac957Aup5ca4h";
 
         List<PeerConnection.IceServer> servers =
                 new ArrayList<>();
