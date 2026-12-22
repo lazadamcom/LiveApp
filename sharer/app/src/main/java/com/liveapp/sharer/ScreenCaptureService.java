@@ -31,7 +31,10 @@ public class ScreenCaptureService extends Service {
     private static final String TAG = "LiveApp";
     private static final String CHANNEL_ID = "liveapp_screen_sharing";
     private static final int NOTIFICATION_ID = 1001;
+
     private static final long COMMAND_MAX_AGE_MS = 15000;
+    private static final long DISCONNECTED_GRACE_MS = 10000;
+    private static final long RECONNECT_COOLDOWN_MS = 15000;
 
     private WebRTCManager webRTCManager;
     private DatabaseReference roomRef;
@@ -43,6 +46,15 @@ public class ScreenCaptureService extends Service {
     private final Handler mainHandler = new Handler();
 
     private String sessionId;
+
+    private boolean reconnectInProgress = false;
+    private long lastReconnectTime = 0;
+
+    private final Runnable reconnectRunnable = () -> {
+        if (webRTCManager != null && !reconnectInProgress) {
+            reconnectSession();
+        }
+    };
 
     @Override
     public void onCreate() {
@@ -224,6 +236,27 @@ public class ScreenCaptureService extends Service {
                         return;
                     }
 
+                    if ("FAILED".equals(state)) {
+                        mainHandler.post(() -> {
+                            mainHandler.removeCallbacks(reconnectRunnable);
+                            reconnectSession();
+                        });
+                    } else if ("DISCONNECTED".equals(state)) {
+                        mainHandler.post(() -> {
+                            mainHandler.removeCallbacks(reconnectRunnable);
+                            mainHandler.postDelayed(
+                                    reconnectRunnable,
+                                    DISCONNECTED_GRACE_MS
+                            );
+                        });
+                    } else if ("CONNECTED".equals(state)
+                            || "COMPLETED".equals(state)) {
+                        mainHandler.post(() -> {
+                            mainHandler.removeCallbacks(reconnectRunnable);
+                            reconnectInProgress = false;
+                        });
+                    }
+
                     mainHandler.post(() ->
                             Toast.makeText(
                                     ScreenCaptureService.this,
@@ -251,6 +284,69 @@ public class ScreenCaptureService extends Service {
             Log.e(TAG, "WebRTC startup failed", e);
             stopSelf(startId);
         }
+    }
+
+    private void reconnectSession() {
+
+        if (roomRef == null || webRTCManager == null
+                || sessionId == null || reconnectInProgress) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+
+        if (now - lastReconnectTime < RECONNECT_COOLDOWN_MS) {
+            Log.d(TAG, "Reconnect cooldown active.");
+            return;
+        }
+
+        reconnectInProgress = true;
+        lastReconnectTime = now;
+
+        String newSessionId = UUID.randomUUID().toString();
+
+        Log.d(TAG, "Starting new WebRTC session.");
+
+        Map<String, Object> updates = new HashMap<>();
+
+        updates.put("meta/sessionId", newSessionId);
+        updates.put("offer", null);
+        updates.put("answer", null);
+        updates.put("ownerCandidates", null);
+        updates.put("controllerCandidates", null);
+        updates.put("controlCommands", null);
+
+        roomRef.updateChildren(updates)
+                .addOnSuccessListener(unused -> {
+
+                    if (webRTCManager == null || roomRef == null) {
+                        reconnectInProgress = false;
+                        return;
+                    }
+
+                    sessionId = newSessionId;
+
+                    try {
+                        webRTCManager.restartPeerConnection();
+
+                        Log.d(TAG,
+                                "New WebRTC offer requested.");
+
+                    } catch (Exception e) {
+                        Log.e(TAG,
+                                "Could not restart WebRTC",
+                                e);
+
+                        reconnectInProgress = false;
+                    }
+                })
+                .addOnFailureListener(error -> {
+                    Log.e(TAG,
+                            "Could not update reconnect session",
+                            error);
+
+                    reconnectInProgress = false;
+                });
     }
 
     private void listenForControllerAnswer() {
@@ -553,6 +649,10 @@ public class ScreenCaptureService extends Service {
     @Override
     public void onDestroy() {
 
+        mainHandler.removeCallbacksAndMessages(null);
+
+        reconnectInProgress = false;
+
         if (roomRef != null) {
 
             if (answerListener != null) {
@@ -575,8 +675,6 @@ public class ScreenCaptureService extends Service {
             webRTCManager.stopCapture();
             webRTCManager = null;
         }
-
-        mainHandler.removeCallbacksAndMessages(null);
 
         stopForeground(true);
         super.onDestroy();
