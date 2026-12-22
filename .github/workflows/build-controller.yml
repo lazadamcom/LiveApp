@@ -30,6 +30,9 @@ jobs:
 
       - name: Build Controller APK
         working-directory: controller-android
+        env:
+          METERED_TURN_USERNAME: ${{ secrets.METERED_TURN_USERNAME }}
+          METERED_TURN_CREDENTIAL: ${{ secrets.METERED_TURN_CREDENTIAL }}
         run: gradle assembleDebug
 
       - uses: actions/upload-artifact@v4
