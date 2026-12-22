@@ -1,4 +1,3 @@
-
 package com.liveapp.controller;
 
 import android.app.Activity;
@@ -79,6 +78,7 @@ public class MainActivity extends Activity {
 
     private String roomId;
     private String activeUid;
+    private String activeSessionId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -203,15 +203,9 @@ public class MainActivity extends Activity {
 
         videoRenderer = new SurfaceViewRenderer(this);
 
-        videoRenderer.init(
-                eglBase.getEglBaseContext(),
-                null
-        );
-
+        videoRenderer.init(eglBase.getEglBaseContext(), null);
         videoRenderer.setEnableHardwareScaler(true);
         videoRenderer.setMirror(false);
-
-        // FIT displays the complete Sharer screen without cropping.
         videoRenderer.setScalingType(
                 RendererCommon.ScalingType.SCALE_ASPECT_FIT
         );
@@ -243,16 +237,12 @@ public class MainActivity extends Activity {
 
                     touchStarted = false;
 
-                    if (!videoReady || !iceConnected) {
-                        return true;
-                    }
+                    if (!videoReady || !iceConnected) return true;
 
                     float[] point =
                             mapToVideo(event.getX(), event.getY());
 
-                    if (point == null) {
-                        return true;
-                    }
+                    if (point == null) return true;
 
                     touchStartX = point[0];
                     touchStartY = point[1];
@@ -266,22 +256,16 @@ public class MainActivity extends Activity {
 
                 case MotionEvent.ACTION_UP: {
 
-                    if (!touchStarted) {
-                        return true;
-                    }
+                    if (!touchStarted) return true;
 
                     touchStarted = false;
 
-                    if (!videoReady || !iceConnected) {
-                        return true;
-                    }
+                    if (!videoReady || !iceConnected) return true;
 
                     float[] point =
                             mapToVideo(event.getX(), event.getY());
 
-                    if (point == null) {
-                        return true;
-                    }
+                    if (point == null) return true;
 
                     float endX = point[0];
                     float endY = point[1];
@@ -294,8 +278,7 @@ public class MainActivity extends Activity {
 
                     String type =
                             (distanceX > 0.015f || distanceY > 0.015f)
-                                    ? "SWIPE"
-                                    : "TAP";
+                                    ? "SWIPE" : "TAP";
 
                     sendTouchCommand(
                             type,
@@ -333,11 +316,8 @@ public class MainActivity extends Activity {
             return null;
         }
 
-        float videoAspect =
-                (float) frameWidth / frameHeight;
-
-        float viewAspect =
-                (float) viewWidth / viewHeight;
+        float videoAspect = (float) frameWidth / frameHeight;
+        float viewAspect = (float) viewWidth / viewHeight;
 
         float displayedWidth;
         float displayedHeight;
@@ -345,37 +325,25 @@ public class MainActivity extends Activity {
         float offsetY;
 
         if (videoAspect > viewAspect) {
-
             displayedWidth = viewWidth;
             displayedHeight = viewWidth / videoAspect;
-
             offsetX = 0;
             offsetY = (viewHeight - displayedHeight) / 2f;
-
         } else {
-
             displayedHeight = viewHeight;
             displayedWidth = viewHeight * videoAspect;
-
             offsetX = (viewWidth - displayedWidth) / 2f;
             offsetY = 0;
         }
 
-        // Ignore touches in the black letterbox areas.
         if (x < offsetX || x > offsetX + displayedWidth
                 || y < offsetY || y > offsetY + displayedHeight) {
             return null;
         }
 
-        float normalizedX =
-                (x - offsetX) / displayedWidth;
-
-        float normalizedY =
-                (y - offsetY) / displayedHeight;
-
         return new float[] {
-                clamp(normalizedX),
-                clamp(normalizedY)
+                clamp((x - offsetX) / displayedWidth),
+                clamp((y - offsetY) / displayedHeight)
         };
     }
 
@@ -388,17 +356,12 @@ public class MainActivity extends Activity {
             float x,
             float y,
             float x2,
-            float y2
-    ) {
+            float y2) {
 
-        if (!connectionStarted
-                || !videoReady
-                || !iceConnected
-                || disconnecting
-                || roomRef == null
-                || peerConnection == null
-                || remoteVideoTrack == null
-                || activeUid == null) {
+        if (!connectionStarted || !videoReady || !iceConnected
+                || disconnecting || roomRef == null
+                || peerConnection == null || remoteVideoTrack == null
+                || activeUid == null || activeSessionId == null) {
             return;
         }
 
@@ -411,13 +374,13 @@ public class MainActivity extends Activity {
         command.put("y2", y2);
         command.put("controllerUid", activeUid);
         command.put("createdAt", System.currentTimeMillis());
+        command.put("sessionId", activeSessionId);
 
         roomRef.child("controlCommands")
                 .push()
                 .setValue(command)
                 .addOnFailureListener(error ->
-                        Log.e(TAG, "Touch command failed", error)
-                );
+                        Log.e(TAG, "Touch command failed", error));
     }
 
     private void connect() {
@@ -447,19 +410,15 @@ public class MainActivity extends Activity {
 
         roomRef = database.child("rooms").child(roomId);
 
-        DatabaseReference requestRef = database
-                .child("joinRequests")
+        database.child("joinRequests")
                 .child(roomId)
-                .child(activeUid);
-
-        requestRef.setValue(new RequestData(
-                System.currentTimeMillis(),
-                "pending"
-        ))
+                .child(activeUid)
+                .setValue(new RequestData(
+                        System.currentTimeMillis(),
+                        "pending"
+                ))
                 .addOnSuccessListener(unused -> {
-                    if (!disconnecting) {
-                        listenForApproval();
-                    }
+                    if (!disconnecting) listenForApproval();
                 })
                 .addOnFailureListener(error -> {
                     Log.e(TAG, "Join request failed", error);
@@ -486,25 +445,33 @@ public class MainActivity extends Activity {
                 }
 
                 String controllerUid =
-                        snapshot.child("controllerUid")
-                                .getValue(String.class);
+                        snapshot.child("controllerUid").getValue(String.class);
 
                 String status =
-                        snapshot.child("status")
-                                .getValue(String.class);
+                        snapshot.child("status").getValue(String.class);
+
+                String sessionId =
+                        snapshot.child("sessionId").getValue(String.class);
 
                 if (activeUid.equals(controllerUid)
                         && "approved".equals(status)) {
 
+                    if (sessionId == null || sessionId.trim().isEmpty()) {
+                        setStatus("Approved. Waiting for Sharer session...");
+                        return;
+                    }
+
                     if (!connectionStarted) {
+                        activeSessionId = sessionId;
                         connectionStarted = true;
                         setStatus("Approved. Connecting...");
                         startPeerConnection();
+                    } else if (!sessionId.equals(activeSessionId)) {
+                        setStatus("Sharer session changed. Disconnect and reconnect.");
                     }
 
                 } else if ("waiting".equals(status)) {
                     setStatus("Waiting for Sharer approval...");
-
                 } else if ("rejected".equals(status)) {
                     setStatus("Connection request rejected.");
                     resetSession();
@@ -524,20 +491,19 @@ public class MainActivity extends Activity {
 
     private void startPeerConnection() {
 
-        if (factory == null || disconnecting) {
-            setStatus("Video system is unavailable.");
+        if (factory == null || disconnecting || activeSessionId == null) {
+            setStatus("Video system or session is unavailable.");
             return;
         }
 
         /*
-         * Enter freshly generated Metered credentials privately here.
-         * Never publish real credentials in a public repository.
+         * Replace these placeholders privately with freshly rotated
+         * Metered TURN credentials. Never commit real credentials.
          */
         String turnUsername = "b8f1a70f0c881240f1becb55";
         String turnPassword = "pOLac957Aup5ca4h";
 
-        List<PeerConnection.IceServer> servers =
-                new ArrayList<>();
+        List<PeerConnection.IceServer> servers = new ArrayList<>();
 
         servers.add(
                 PeerConnection.IceServer.builder(
@@ -553,7 +519,6 @@ public class MainActivity extends Activity {
         };
 
         for (String url : turnUrls) {
-
             servers.add(
                     PeerConnection.IceServer.builder(url)
                             .setUsername(turnUsername)
@@ -599,7 +564,7 @@ public class MainActivity extends Activity {
 
                             if (state ==
                                     PeerConnection.IceConnectionState.FAILED) {
-                                setStatus("Connection failed. Disconnect and try again.");
+                                setStatus("Connection failed. Disconnect and reconnect.");
                             }
 
                             if (state ==
@@ -610,8 +575,7 @@ public class MainActivity extends Activity {
                     }
 
                     @Override
-                    public void onIceConnectionReceivingChange(
-                            boolean receiving) {
+                    public void onIceConnectionReceivingChange(boolean receiving) {
                     }
 
                     @Override
@@ -623,25 +587,27 @@ public class MainActivity extends Activity {
                     @Override
                     public void onIceCandidate(IceCandidate candidate) {
 
-                        if (disconnecting || roomRef == null) return;
+                        if (disconnecting || roomRef == null
+                                || activeSessionId == null) return;
 
                         CandidateData data = new CandidateData(
                                 candidate.sdpMid,
                                 candidate.sdpMLineIndex,
-                                candidate.sdp
+                                candidate.sdp,
+                                activeSessionId
                         );
 
                         roomRef.child("controllerCandidates")
                                 .push()
                                 .setValue(data)
                                 .addOnFailureListener(error ->
-                                        Log.e(TAG, "Could not publish ICE candidate", error)
-                                );
+                                        Log.e(TAG,
+                                                "Could not publish ICE candidate",
+                                                error));
                     }
 
                     @Override
-                    public void onIceCandidatesRemoved(
-                            IceCandidate[] candidates) {
+                    public void onIceCandidatesRemoved(IceCandidate[] candidates) {
                     }
 
                     @Override
@@ -669,8 +635,7 @@ public class MainActivity extends Activity {
 
                         if (track instanceof VideoTrack) {
 
-                            VideoTrack receivedTrack =
-                                    (VideoTrack) track;
+                            VideoTrack receivedTrack = (VideoTrack) track;
 
                             runOnUiThread(() -> {
 
@@ -684,7 +649,6 @@ public class MainActivity extends Activity {
                                 }
 
                                 remoteVideoTrack = receivedTrack;
-
                                 remoteVideoWidth = 0;
                                 remoteVideoHeight = 0;
 
@@ -693,11 +657,9 @@ public class MainActivity extends Activity {
 
                                 videoReady = true;
 
-                                if (iceConnected) {
-                                    setStatus("Connected. Receiving Sharer's screen.");
-                                } else {
-                                    setStatus("Screen video received. Establishing connection...");
-                                }
+                                setStatus(iceConnected
+                                        ? "Connected. Receiving Sharer's screen."
+                                        : "Screen video received. Establishing connection...");
                             });
                         }
                     }
@@ -731,8 +693,15 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                String sdp =
-                        snapshot.child("sdp").getValue(String.class);
+                String offerSession =
+                        snapshot.child("sessionId").getValue(String.class);
+
+                if (!activeSessionId.equals(offerSession)) {
+                    Log.d(TAG, "Ignored offer from another session.");
+                    return;
+                }
+
+                String sdp = snapshot.child("sdp").getValue(String.class);
 
                 if (sdp == null) return;
 
@@ -752,9 +721,7 @@ public class MainActivity extends Activity {
                             @Override
                             public void onSetSuccess() {
 
-                                if (disconnecting || peerConnection != pc) {
-                                    return;
-                                }
+                                if (disconnecting || peerConnection != pc) return;
 
                                 remoteDescriptionSet = true;
                                 flushCandidates();
@@ -768,10 +735,8 @@ public class MainActivity extends Activity {
                                         new Exception(error));
 
                                 offerProcessing = false;
-
                                 runOnUiThread(() ->
-                                        setStatus("Offer error: " + error)
-                                );
+                                        setStatus("Offer error: " + error));
                             }
                         },
                         offer
@@ -800,8 +765,7 @@ public class MainActivity extends Activity {
                 new SimpleSdpObserver() {
 
                     @Override
-                    public void onCreateSuccess(
-                            SessionDescription answer) {
+                    public void onCreateSuccess(SessionDescription answer) {
 
                         if (disconnecting || peerConnection != pc) return;
 
@@ -817,20 +781,20 @@ public class MainActivity extends Activity {
                                             return;
                                         }
 
+                                        DescriptionData data =
+                                                new DescriptionData(
+                                                        "answer",
+                                                        answer.description,
+                                                        activeSessionId
+                                                );
+
                                         roomRef.child("answer")
-                                                .setValue(
-                                                        new DescriptionData(
-                                                                "answer",
-                                                                answer.description
-                                                        )
-                                                )
+                                                .setValue(data)
                                                 .addOnSuccessListener(unused ->
-                                                        setStatus("Answer sent. Connecting...")
-                                                )
+                                                        setStatus("Answer sent. Connecting..."))
                                                 .addOnFailureListener(error ->
                                                         setStatus("Answer failed: " +
-                                                                error.getMessage())
-                                                );
+                                                                error.getMessage()));
                                     }
 
                                     @Override
@@ -866,21 +830,21 @@ public class MainActivity extends Activity {
 
                 if (disconnecting || peerConnection == null) return;
 
-                String mid = snapshot.child("mid")
-                        .getValue(String.class);
+                String candidateSession =
+                        snapshot.child("sessionId").getValue(String.class);
 
-                Integer line = snapshot.child("line")
-                        .getValue(Integer.class);
+                if (!activeSessionId.equals(candidateSession)) return;
 
-                String candidate = snapshot.child("candidate")
-                        .getValue(String.class);
+                String mid = snapshot.child("mid").getValue(String.class);
+                String candidate =
+                        snapshot.child("candidate").getValue(String.class);
 
-                if (mid == null || line == null || candidate == null) {
-                    return;
-                }
+                Number line = readNumber(snapshot.child("line"));
+
+                if (mid == null || line == null || candidate == null) return;
 
                 IceCandidate iceCandidate =
-                        new IceCandidate(mid, line, candidate);
+                        new IceCandidate(mid, line.intValue(), candidate);
 
                 synchronized (pendingCandidates) {
 
@@ -890,10 +854,7 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                boolean added =
-                        peerConnection.addIceCandidate(iceCandidate);
-
-                if (!added) {
+                if (!peerConnection.addIceCandidate(iceCandidate)) {
                     Log.w(TAG, "Could not add owner ICE candidate");
                 }
             }
@@ -925,6 +886,17 @@ public class MainActivity extends Activity {
                 .addChildEventListener(candidateListener);
     }
 
+    private Number readNumber(DataSnapshot snapshot) {
+
+        Object value = snapshot.getValue();
+
+        if (value instanceof Number) {
+            return (Number) value;
+        }
+
+        return null;
+    }
+
     private void flushCandidates() {
 
         PeerConnection pc = peerConnection;
@@ -941,9 +913,7 @@ public class MainActivity extends Activity {
         int applied = 0;
 
         for (IceCandidate candidate : candidates) {
-            if (pc.addIceCandidate(candidate)) {
-                applied++;
-            }
+            if (pc.addIceCandidate(candidate)) applied++;
         }
 
         Log.d(TAG, "Applied queued candidates: "
@@ -957,20 +927,17 @@ public class MainActivity extends Activity {
         cleanupConnection();
 
         if (roomId != null && activeUid != null) {
-
             database.child("joinRequests")
                     .child(roomId)
                     .child(activeUid)
                     .removeValue()
                     .addOnFailureListener(error ->
-                            Log.e(TAG, "Could not remove join request", error)
-                    );
+                            Log.e(TAG, "Could not remove join request", error));
         }
 
         resetSessionState();
 
         setStatus("Disconnected");
-
         connectButton.setEnabled(activeUid != null);
         disconnectButton.setEnabled(false);
     }
@@ -998,6 +965,7 @@ public class MainActivity extends Activity {
 
         roomId = null;
         roomRef = null;
+        activeSessionId = null;
 
         connectionStarted = false;
         remoteDescriptionSet = false;
@@ -1018,14 +986,12 @@ public class MainActivity extends Activity {
         if (oldRoom != null) {
 
             if (metaListener != null) {
-                oldRoom.child("meta")
-                        .removeEventListener(metaListener);
+                oldRoom.child("meta").removeEventListener(metaListener);
                 metaListener = null;
             }
 
             if (offerListener != null) {
-                oldRoom.child("offer")
-                        .removeEventListener(offerListener);
+                oldRoom.child("offer").removeEventListener(offerListener);
                 offerListener = null;
             }
 
@@ -1044,7 +1010,6 @@ public class MainActivity extends Activity {
 
         remoteVideoWidth = 0;
         remoteVideoHeight = 0;
-
         videoReady = false;
         iceConnected = false;
         touchStarted = false;
@@ -1083,7 +1048,6 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
 
         disconnecting = true;
-
         cleanupConnection();
 
         if (videoRenderer != null && rendererInitialized) {
@@ -1122,17 +1086,20 @@ public class MainActivity extends Activity {
         public String mid;
         public int line;
         public String candidate;
+        public String sessionId;
 
         public CandidateData() {}
 
         public CandidateData(
                 String mid,
                 int line,
-                String candidate) {
+                String candidate,
+                String sessionId) {
 
             this.mid = mid;
             this.line = line;
             this.candidate = candidate;
+            this.sessionId = sessionId;
         }
     }
 
@@ -1140,12 +1107,18 @@ public class MainActivity extends Activity {
 
         public String type;
         public String sdp;
+        public String sessionId;
 
         public DescriptionData() {}
 
-        public DescriptionData(String type, String sdp) {
+        public DescriptionData(
+                String type,
+                String sdp,
+                String sessionId) {
+
             this.type = type;
             this.sdp = sdp;
+            this.sessionId = sessionId;
         }
     }
 
