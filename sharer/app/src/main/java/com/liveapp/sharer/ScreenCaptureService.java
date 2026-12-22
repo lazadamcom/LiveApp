@@ -13,6 +13,7 @@ import android.os.IBinder;
 import android.util.Log;
 import android.widget.Toast;
 
+import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.database.ChildEventListener;
 import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
@@ -29,10 +30,15 @@ public class ScreenCaptureService extends Service {
     private static final String CHANNEL_ID = "liveapp_screen_sharing";
     private static final int NOTIFICATION_ID = 1001;
 
+    private static final long COMMAND_MAX_AGE_MS = 15000;
+
     private WebRTCManager webRTCManager;
+
     private DatabaseReference roomRef;
+
     private ValueEventListener answerListener;
     private ChildEventListener candidateListener;
+    private ChildEventListener controlCommandListener;
 
     private final Handler mainHandler = new Handler();
 
@@ -152,34 +158,35 @@ public class ScreenCaptureService extends Service {
                 }
 
                 @Override
-public void onConnectionState(String state) {
-    Log.d(TAG, "Sharer WebRTC connection state: " + state);
+                public void onConnectionState(String state) {
+                    Log.d(TAG, "Sharer WebRTC connection state: " + state);
 
-    if ("SCREEN_CAPTURE_STOPPED".equals(state)) {
-        mainHandler.post(() -> {
-            Toast.makeText(
-                    ScreenCaptureService.this,
-                    "Screen sharing has stopped.",
-                    Toast.LENGTH_LONG
-            ).show();
+                    if ("SCREEN_CAPTURE_STOPPED".equals(state)) {
+                        mainHandler.post(() -> {
+                            Toast.makeText(
+                                    ScreenCaptureService.this,
+                                    "Screen sharing has stopped.",
+                                    Toast.LENGTH_LONG
+                            ).show();
 
-            stopSelf();
-        });
-        return;
-    }
+                            stopSelf();
+                        });
+                        return;
+                    }
 
-    mainHandler.post(() ->
-            Toast.makeText(
-                    ScreenCaptureService.this,
-                    "WebRTC: " + state,
-                    Toast.LENGTH_SHORT
-            ).show()
-    );
-}
+                    mainHandler.post(() ->
+                            Toast.makeText(
+                                    ScreenCaptureService.this,
+                                    "WebRTC: " + state,
+                                    Toast.LENGTH_SHORT
+                            ).show()
+                    );
+                }
             });
 
             listenForControllerAnswer();
             listenForControllerCandidates();
+            listenForControlCommands();
 
             webRTCManager.startCapture(this, permissionData);
             webRTCManager.createOffer();
@@ -199,7 +206,9 @@ public void onConnectionState(String state) {
     }
 
     private void listenForControllerAnswer() {
+
         answerListener = new ValueEventListener() {
+
             @Override
             public void onDataChange(DataSnapshot snapshot) {
                 if (webRTCManager == null || !snapshot.exists()) return;
@@ -221,6 +230,7 @@ public void onConnectionState(String state) {
     }
 
     private void listenForControllerCandidates() {
+
         candidateListener = new ChildEventListener() {
 
             @Override
@@ -269,9 +279,189 @@ public void onConnectionState(String state) {
                 .addChildEventListener(candidateListener);
     }
 
+    private void listenForControlCommands() {
+
+        controlCommandListener = new ChildEventListener() {
+
+            @Override
+            public void onChildAdded(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+
+                if (webRTCManager == null || roomRef == null) return;
+
+                String type = snapshot.child("type")
+                        .getValue(String.class);
+
+                String controllerUid = snapshot.child("controllerUid")
+                        .getValue(String.class);
+
+                Number x = snapshot.child("x").getValue(Number.class);
+                Number y = snapshot.child("y").getValue(Number.class);
+                Number x2 = snapshot.child("x2").getValue(Number.class);
+                Number y2 = snapshot.child("y2").getValue(Number.class);
+                Number createdAt = snapshot.child("createdAt")
+                        .getValue(Number.class);
+
+                if (type == null
+                        || controllerUid == null
+                        || x == null || y == null
+                        || x2 == null || y2 == null
+                        || createdAt == null) {
+                    return;
+                }
+
+                long timestamp = createdAt.longValue();
+                long age = System.currentTimeMillis() - timestamp;
+
+                // Ignore old commands and timestamps too far in the future.
+                if (age < -5000 || age > COMMAND_MAX_AGE_MS) {
+                    return;
+                }
+
+                if (!"TAP".equals(type) && !"SWIPE".equals(type)) {
+                    return;
+                }
+
+                float startX = x.floatValue();
+                float startY = y.floatValue();
+                float endX = x2.floatValue();
+                float endY = y2.floatValue();
+
+                if (!validCoordinate(startX)
+                        || !validCoordinate(startY)
+                        || !validCoordinate(endX)
+                        || !validCoordinate(endY)) {
+                    return;
+                }
+
+                verifyAndExecuteCommand(
+                        type,
+                        controllerUid,
+                        startX,
+                        startY,
+                        endX,
+                        endY
+                );
+            }
+
+            @Override
+            public void onChildChanged(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+            }
+
+            @Override
+            public void onChildRemoved(DataSnapshot snapshot) {
+            }
+
+            @Override
+            public void onChildMoved(
+                    DataSnapshot snapshot,
+                    String previousChildName) {
+            }
+
+            @Override
+            public void onCancelled(DatabaseError error) {
+                Log.e(TAG, "Control command listener failed",
+                        error.toException());
+            }
+        };
+
+        roomRef.child("controlCommands")
+                .addChildEventListener(controlCommandListener);
+    }
+
+    private boolean validCoordinate(float value) {
+        return !Float.isNaN(value)
+                && !Float.isInfinite(value)
+                && value >= 0f
+                && value <= 1f;
+    }
+
+    private void verifyAndExecuteCommand(
+            String type,
+            String controllerUid,
+            float x,
+            float y,
+            float x2,
+            float y2
+    ) {
+
+        DatabaseReference activeRoom = roomRef;
+
+        if (activeRoom == null || webRTCManager == null) return;
+
+        activeRoom.child("meta")
+                .addListenerForSingleValueEvent(
+                        new ValueEventListener() {
+
+                    @Override
+                    public void onDataChange(DataSnapshot snapshot) {
+
+                        if (roomRef != activeRoom
+                                || webRTCManager == null
+                                || !snapshot.exists()) {
+                            return;
+                        }
+
+                        String ownerUid = snapshot.child("ownerUid")
+                                .getValue(String.class);
+
+                        String approvedControllerUid =
+                                snapshot.child("controllerUid")
+                                        .getValue(String.class);
+
+                        String status = snapshot.child("status")
+                                .getValue(String.class);
+
+                        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+                            return;
+                        }
+
+                        String currentOwnerUid =
+                                FirebaseAuth.getInstance()
+                                        .getCurrentUser()
+                                        .getUid();
+
+                        if (!currentOwnerUid.equals(ownerUid)
+                                || !controllerUid.equals(approvedControllerUid)
+                                || !"approved".equals(status)) {
+
+                            Log.w(TAG, "Rejected unapproved control command.");
+                            return;
+                        }
+
+                        if (!RemoteControlAccessibilityService.isAvailable()) {
+                            Log.w(TAG, "Accessibility service is unavailable.");
+                            return;
+                        }
+
+                        boolean dispatched =
+                                RemoteControlAccessibilityService.performGesture(
+                                        type,
+                                        x,
+                                        y,
+                                        x2,
+                                        y2
+                                );
+
+                        Log.d(TAG, "Remote gesture result: " + dispatched);
+                    }
+
+                    @Override
+                    public void onCancelled(DatabaseError error) {
+                        Log.e(TAG, "Could not verify control permission",
+                                error.toException());
+                    }
+                });
+    }
+
     @Override
     public void onDestroy() {
+
         if (roomRef != null) {
+
             if (answerListener != null) {
                 roomRef.child("answer")
                         .removeEventListener(answerListener);
@@ -280,6 +470,11 @@ public void onConnectionState(String state) {
             if (candidateListener != null) {
                 roomRef.child("controllerCandidates")
                         .removeEventListener(candidateListener);
+            }
+
+            if (controlCommandListener != null) {
+                roomRef.child("controlCommands")
+                        .removeEventListener(controlCommandListener);
             }
         }
 
