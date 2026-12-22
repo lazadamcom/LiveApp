@@ -41,6 +41,10 @@ public class MainActivity extends Activity {
 
     private Button shareButton;
     private Button copyButton;
+    private Button remoteControlButton;
+private TextView remoteControlStatus;
+
+private boolean remoteControlEnabled = false;
 
     private DatabaseReference roomRef;
     private ChildEventListener requestListener;
