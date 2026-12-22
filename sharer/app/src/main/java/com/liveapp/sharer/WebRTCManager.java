@@ -37,7 +37,7 @@ public class WebRTCManager {
 
     private volatile boolean remoteDescriptionSet = false;
     private volatile boolean stopping = false;
-    private boolean projectionStopped = false;
+    private volatile boolean projectionStopped = false;
 
     public void setSignalingListener(SignalingListener listener) {
         signalingListener = listener;
@@ -153,8 +153,6 @@ public class WebRTCManager {
             );
         }
 
-        // TURN credentials are supplied securely by the GitHub
-        // Actions build environment through Gradle BuildConfig.
         String turnUsername =
                 BuildConfig.METERED_TURN_USERNAME;
 
@@ -288,6 +286,48 @@ public class WebRTCManager {
         );
 
         Log.d(TAG, "WebRTC peer connection created");
+    }
+
+    public synchronized void restartPeerConnection() {
+
+        if (stopping || factory == null || videoTrack == null
+                || projectionStopped) {
+            Log.w(TAG, "Cannot restart WebRTC: capture is unavailable.");
+            return;
+        }
+
+        Log.d(TAG, "Restarting WebRTC peer connection.");
+
+        remoteDescriptionSet = false;
+
+        synchronized (pendingRemoteCandidates) {
+            pendingRemoteCandidates.clear();
+        }
+
+        if (peerConnection != null) {
+            try {
+                peerConnection.close();
+                peerConnection.dispose();
+            } catch (Exception e) {
+                Log.e(TAG, "Old peer cleanup failed", e);
+            }
+
+            peerConnection = null;
+        }
+
+        try {
+            createPeerConnection();
+            createOffer();
+
+        } catch (Exception e) {
+            Log.e(TAG, "WebRTC reconnection failed", e);
+
+            SignalingListener listener = signalingListener;
+
+            if (listener != null) {
+                listener.onConnectionState("RECONNECT_FAILED");
+            }
+        }
     }
 
     public void createOffer() {
