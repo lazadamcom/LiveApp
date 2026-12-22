@@ -14,6 +14,7 @@ import android.util.Log;
 import android.widget.Toast;
 
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.database.ChildEventListener;
 import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
@@ -29,11 +30,9 @@ public class ScreenCaptureService extends Service {
     private static final String TAG = "LiveApp";
     private static final String CHANNEL_ID = "liveapp_screen_sharing";
     private static final int NOTIFICATION_ID = 1001;
-
     private static final long COMMAND_MAX_AGE_MS = 15000;
 
     private WebRTCManager webRTCManager;
-
     private DatabaseReference roomRef;
 
     private ValueEventListener answerListener;
@@ -244,11 +243,11 @@ public class ScreenCaptureService extends Service {
                 String candidate = snapshot.child("candidate")
                         .getValue(String.class);
 
-                Integer line = snapshot.child("line").getValue(Integer.class);
+                Number line = readNumber(snapshot.child("line"));
 
                 if (mid != null && candidate != null && line != null) {
                     webRTCManager.addRemoteIceCandidate(
-                            mid, line, candidate
+                            mid, line.intValue(), candidate
                     );
                 }
             }
@@ -296,26 +295,25 @@ public class ScreenCaptureService extends Service {
                 String controllerUid = snapshot.child("controllerUid")
                         .getValue(String.class);
 
-                Number x = snapshot.child("x").getValue(Number.class);
-                Number y = snapshot.child("y").getValue(Number.class);
-                Number x2 = snapshot.child("x2").getValue(Number.class);
-                Number y2 = snapshot.child("y2").getValue(Number.class);
-                Number createdAt = snapshot.child("createdAt")
-                        .getValue(Number.class);
+                Number x = readNumber(snapshot.child("x"));
+                Number y = readNumber(snapshot.child("y"));
+                Number x2 = readNumber(snapshot.child("x2"));
+                Number y2 = readNumber(snapshot.child("y2"));
+                Number createdAt = readNumber(snapshot.child("createdAt"));
 
-                if (type == null
-                        || controllerUid == null
+                if (type == null || controllerUid == null
                         || x == null || y == null
                         || x2 == null || y2 == null
                         || createdAt == null) {
+                    Log.w(TAG, "Ignored incomplete control command.");
                     return;
                 }
 
                 long timestamp = createdAt.longValue();
                 long age = System.currentTimeMillis() - timestamp;
 
-                // Ignore old commands and timestamps too far in the future.
                 if (age < -5000 || age > COMMAND_MAX_AGE_MS) {
+                    Log.w(TAG, "Ignored expired control command.");
                     return;
                 }
 
@@ -332,6 +330,7 @@ public class ScreenCaptureService extends Service {
                         || !validCoordinate(startY)
                         || !validCoordinate(endX)
                         || !validCoordinate(endY)) {
+                    Log.w(TAG, "Ignored invalid control coordinates.");
                     return;
                 }
 
@@ -372,6 +371,16 @@ public class ScreenCaptureService extends Service {
                 .addChildEventListener(controlCommandListener);
     }
 
+    private Number readNumber(DataSnapshot snapshot) {
+        Object value = snapshot.getValue();
+
+        if (value instanceof Number) {
+            return (Number) value;
+        }
+
+        return null;
+    }
+
     private boolean validCoordinate(float value) {
         return !Float.isNaN(value)
                 && !Float.isInfinite(value)
@@ -405,6 +414,11 @@ public class ScreenCaptureService extends Service {
                             return;
                         }
 
+                        FirebaseUser currentUser =
+                                FirebaseAuth.getInstance().getCurrentUser();
+
+                        if (currentUser == null) return;
+
                         String ownerUid = snapshot.child("ownerUid")
                                 .getValue(String.class);
 
@@ -415,16 +429,7 @@ public class ScreenCaptureService extends Service {
                         String status = snapshot.child("status")
                                 .getValue(String.class);
 
-                        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
-                            return;
-                        }
-
-                        String currentOwnerUid =
-                                FirebaseAuth.getInstance()
-                                        .getCurrentUser()
-                                        .getUid();
-
-                        if (!currentOwnerUid.equals(ownerUid)
+                        if (!currentUser.getUid().equals(ownerUid)
                                 || !controllerUid.equals(approvedControllerUid)
                                 || !"approved".equals(status)) {
 
