@@ -1,10 +1,11 @@
-
 package com.liveapp.controller;
 
 import android.app.Activity;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -19,6 +20,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.database.*;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 
 public class MainActivity extends Activity {
@@ -32,6 +34,10 @@ public class MainActivity extends Activity {
 
     private FrameLayout videoContainer;
     private SurfaceViewRenderer videoRenderer;
+    private View touchOverlay;
+
+    private float touchStartX;
+    private float touchStartY;
 
     private FirebaseAuth auth;
     private DatabaseReference database;
@@ -190,6 +196,9 @@ public class MainActivity extends Activity {
 
         videoRenderer.setEnableHardwareScaler(true);
         videoRenderer.setMirror(false);
+        videoRenderer.setScalingType(
+                RendererCommon.ScalingType.SCALE_ASPECT_FIT
+        );
 
         videoContainer.addView(
                 videoRenderer,
@@ -199,7 +208,115 @@ public class MainActivity extends Activity {
                 )
         );
 
+        // Transparent touch layer above the received screen.
+        touchOverlay = new View(this);
+        touchOverlay.setBackgroundColor(Color.TRANSPARENT);
+
+        videoContainer.addView(
+                touchOverlay,
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                )
+        );
+
+        touchOverlay.setOnTouchListener((view, event) -> {
+
+            int width = view.getWidth();
+            int height = view.getHeight();
+
+            if (width <= 0 || height <= 0) {
+                return true;
+            }
+
+            float x = event.getX() / width;
+            float y = event.getY() / height;
+
+            switch (event.getAction()) {
+
+                case MotionEvent.ACTION_DOWN:
+
+                    touchStartX = clamp(touchStartX = x);
+                    touchStartY = clamp(y);
+
+                    return true;
+
+                case MotionEvent.ACTION_MOVE:
+                    return true;
+
+                case MotionEvent.ACTION_UP:
+
+                    float startX = clamp(touchStartX);
+                    float startY = clamp(touchStartY);
+                    float endX = clamp(x);
+                    float endY = clamp(y);
+
+                    float distanceX = Math.abs(endX - startX);
+                    float distanceY = Math.abs(endY - startY);
+
+                    String type =
+                            (distanceX > 0.015f || distanceY > 0.015f)
+                                    ? "SWIPE"
+                                    : "TAP";
+
+                    sendTouchCommand(
+                            type,
+                            startX,
+                            startY,
+                            endX,
+                            endY
+                    );
+
+                    return true;
+
+                case MotionEvent.ACTION_CANCEL:
+                    return true;
+            }
+
+            return true;
+        });
+
         rendererInitialized = true;
+    }
+
+    private float clamp(float value) {
+        return Math.max(0f, Math.min(1f, value));
+    }
+
+    private void sendTouchCommand(
+            String type,
+            float x,
+            float y,
+            float x2,
+            float y2
+    ) {
+
+        // Commands are only sent during an approved active session.
+        if (!connectionStarted
+                || disconnecting
+                || roomRef == null
+                || peerConnection == null
+                || remoteVideoTrack == null
+                || activeUid == null) {
+            return;
+        }
+
+        HashMap<String, Object> command = new HashMap<>();
+
+        command.put("type", type);
+        command.put("x", x);
+        command.put("y", y);
+        command.put("x2", x2);
+        command.put("y2", y2);
+        command.put("controllerUid", activeUid);
+        command.put("createdAt", System.currentTimeMillis());
+
+        roomRef.child("controlCommands")
+                .push()
+                .setValue(command)
+                .addOnFailureListener(error ->
+                        Log.e(TAG, "Touch command failed", error)
+                );
     }
 
     private void connect() {
@@ -310,11 +427,10 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Replace these with the same TURN credentials
-        // used in the Sharer WebRTCManager.java file.
-        // Never publish these credentials in public code.
-        String turnUsername = "b8f1a70f0c881240f1becb55";
-        String turnPassword = "pOLac957Aup5ca4h";
+        // Insert your NEW private Metered credentials here.
+        // Do not publish or share the actual values.
+        String turnUsername = "YOUR_TURN_USERNAME";
+        String turnPassword = "YOUR_TURN_PASSWORD";
 
         List<PeerConnection.IceServer> servers =
                 new ArrayList<>();
@@ -520,9 +636,10 @@ public class MainActivity extends Activity {
                             @Override
                             public void onSetFailure(String error) {
                                 Log.e(TAG, "Remote offer failed", new Exception(error));
-                                runOnUiThread(() -> {
-                                    setStatus("Offer error: " + error);
-                                });
+                                offerProcessing = false;
+                                runOnUiThread(() ->
+                                        setStatus("Offer error: " + error)
+                                );
                             }
                         },
                         offer
@@ -592,6 +709,7 @@ public class MainActivity extends Activity {
 
                     @Override
                     public void onCreateFailure(String error) {
+                        answerCreated = false;
                         setStatus("Could not create answer: " + error);
                         Log.e(TAG, "Answer creation failed: " + error);
                     }
