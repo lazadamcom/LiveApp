@@ -112,6 +112,25 @@ private boolean remoteControlEnabled = false;
         layout.addView(shareButton);
         layout.addView(roomText);
         layout.addView(copyButton);
+        remoteControlStatus = new TextView(this);
+remoteControlStatus.setText("Remote assistance: OFF");
+remoteControlStatus.setTextColor(0xFFFF7777);
+remoteControlStatus.setTextSize(14);
+remoteControlStatus.setGravity(Gravity.CENTER);
+remoteControlStatus.setPadding(0, 20, 0, 8);
+
+remoteControlButton = new Button(this);
+remoteControlButton.setText("Enable Remote Assistance");
+remoteControlButton.setOnClickListener(v -> {
+    Toast.makeText(
+            this,
+            "Remote assistance setup is not complete yet.",
+            Toast.LENGTH_SHORT
+    ).show();
+});
+
+layout.addView(remoteControlStatus);
+layout.addView(remoteControlButton);
         layout.addView(statusText);
 
         setContentView(layout);
