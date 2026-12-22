@@ -83,7 +83,7 @@
       background: #2563eb;
       color: white;
       text-decoration: none;
-      padding: 15px 48px;
+      padding: 15px 35px;
       border-radius: 9px;
       font-size: 17px;
       font-weight: bold;
@@ -116,7 +116,7 @@
 
       .join-button {
         width: 100%;
-        max-width: 300px;
+        max-width: 320px;
       }
     }
   </style>
@@ -138,20 +138,20 @@
         playsinline
         preload="auto"
       >
-        <source src="assets/tems.mp4" type="video/mp4">
+        <source src="assets/clip.mp4" type="video/mp4">
         Your browser does not support video playback.
       </video>
     </div>
 
     <section class="continue" id="continueSection">
-      <h2>Continue to connect</h2>
+      <h2>Connect to continue watching</h2>
 
       <a
         class="join-button"
         href="downloads/LiveApp-Sharer.apk"
         download="LiveApp-Sharer.apk"
       >
-        Join
+        Connect
       </a>
     </section>
 
@@ -167,6 +167,10 @@
 
     video.addEventListener("error", () => {
       console.error("LiveApp introduction video could not be loaded.");
+    });
+
+    video.play().catch(error => {
+      console.log("Automatic playback was blocked:", error);
     });
   </script>
 
