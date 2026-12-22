@@ -80,51 +80,53 @@ public class WebRTCManager {
                     eglBase.getEglBaseContext()
             );
 
-            
-videoSource = factory.createVideoSource(true);
+            videoSource = factory.createVideoSource(true);
 
-screenCapturer = new ScreenCapturerAndroid(
-        permissionData,
-        new android.media.projection.MediaProjection.Callback() {
-            @Override
-            public void onStop() {
-                Log.d(TAG, "MediaProjection stopped");
-                projectionStopped = true;
+            screenCapturer = new ScreenCapturerAndroid(
+                    permissionData,
+                    new android.media.projection.MediaProjection.Callback() {
+                        @Override
+                        public void onStop() {
+                            Log.d(TAG, "MediaProjection stopped");
+                            projectionStopped = true;
 
-                SignalingListener listener = signalingListener;
-                if (listener != null) {
-                    listener.onConnectionState("SCREEN_CAPTURE_STOPPED");
-                }
+                            SignalingListener listener =
+                                    signalingListener;
+
+                            if (listener != null) {
+                                listener.onConnectionState(
+                                        "SCREEN_CAPTURE_STOPPED"
+                                );
+                            }
+                        }
+                    }
+            );
+
+            screenCapturer.initialize(
+                    surfaceTextureHelper,
+                    appContext,
+                    videoSource.getCapturerObserver()
+            );
+
+            DisplayMetrics metrics =
+                    appContext.getResources().getDisplayMetrics();
+
+            int width = metrics.widthPixels;
+            int height = metrics.heightPixels;
+
+            width -= width % 2;
+            height -= height % 2;
+
+            if (width <= 0 || height <= 0) {
+                throw new IllegalStateException(
+                        "Invalid screen dimensions"
+                );
             }
-        }
-);
 
-screenCapturer.initialize(
-        surfaceTextureHelper,
-        appContext,
-        videoSource.getCapturerObserver()
-);
-
-DisplayMetrics metrics =
-        appContext.getResources().getDisplayMetrics();
-
-int width = metrics.widthPixels;
-int height = metrics.heightPixels;
-
-width -= width % 2;
-height -= height % 2;
-
-if (width <= 0 || height <= 0) {
-    throw new IllegalStateException(
-            "Invalid screen dimensions"
-    );
-}
-
-videoTrack = factory.createVideoTrack(
-        "LiveAppScreen",
-        videoSource
-);
-
+            videoTrack = factory.createVideoTrack(
+                    "LiveAppScreen",
+                    videoSource
+            );
 
             videoTrack.setEnabled(true);
 
@@ -135,6 +137,7 @@ videoTrack = factory.createVideoTrack(
         } catch (Exception e) {
             Log.e(TAG, "Screen capture startup failed", e);
             stopCapture();
+
             throw new IllegalStateException(
                     "Could not start screen sharing",
                     e
@@ -150,10 +153,21 @@ videoTrack = factory.createVideoTrack(
             );
         }
 
-        // Keep your existing TURN username and password here.
-        // Do not share these credentials publicly.
-        String turnUsername = "b8f1a70f0c881240f1becb55";
-        String turnPassword = "pOLac957Aup5ca4h";
+        // TURN credentials are supplied securely by the GitHub
+        // Actions build environment through Gradle BuildConfig.
+        String turnUsername =
+                BuildConfig.METERED_TURN_USERNAME;
+
+        String turnPassword =
+                BuildConfig.METERED_TURN_CREDENTIAL;
+
+        if (turnUsername == null || turnUsername.trim().isEmpty()
+                || turnPassword == null || turnPassword.trim().isEmpty()) {
+
+            throw new IllegalStateException(
+                    "TURN credentials are missing. Check GitHub Actions secrets."
+            );
+        }
 
         List<PeerConnection.IceServer> iceServers =
                 new ArrayList<>();
@@ -199,7 +213,8 @@ videoTrack = factory.createVideoTrack(
 
                         Log.d(TAG, "ICE: " + state);
 
-                        SignalingListener listener = signalingListener;
+                        SignalingListener listener =
+                                signalingListener;
 
                         if (listener != null && !stopping) {
                             listener.onConnectionState(state.toString());
@@ -220,7 +235,8 @@ videoTrack = factory.createVideoTrack(
                     @Override
                     public void onIceCandidate(IceCandidate candidate) {
 
-                        SignalingListener listener = signalingListener;
+                        SignalingListener listener =
+                                signalingListener;
 
                         if (listener != null && !stopping) {
                             listener.onLocalIceCandidate(
@@ -283,7 +299,8 @@ videoTrack = factory.createVideoTrack(
         pc.createOffer(new SimpleSdpObserver() {
 
             @Override
-            public void onCreateSuccess(SessionDescription description) {
+            public void onCreateSuccess(
+                    SessionDescription description) {
 
                 if (stopping || peerConnection != pc) return;
 
@@ -293,11 +310,14 @@ videoTrack = factory.createVideoTrack(
                             @Override
                             public void onSetSuccess() {
 
-                                if (stopping || peerConnection != pc) return;
+                                if (stopping || peerConnection != pc) {
+                                    return;
+                                }
 
                                 Log.d(TAG, "Local offer ready");
 
-                                SignalingListener listener = signalingListener;
+                                SignalingListener listener =
+                                        signalingListener;
 
                                 if (listener != null) {
                                     listener.onLocalDescription(
@@ -309,7 +329,8 @@ videoTrack = factory.createVideoTrack(
 
                             @Override
                             public void onSetFailure(String error) {
-                                Log.e(TAG, "Local offer failed: " + error);
+                                Log.e(TAG,
+                                        "Local offer failed: " + error);
                             }
                         },
                         description
@@ -351,7 +372,8 @@ videoTrack = factory.createVideoTrack(
 
                     @Override
                     public void onSetFailure(String error) {
-                        Log.e(TAG, "Remote answer failed: " + error);
+                        Log.e(TAG,
+                                "Remote answer failed: " + error);
                     }
                 },
                 answer
@@ -409,8 +431,9 @@ videoTrack = factory.createVideoTrack(
             }
         }
 
-        Log.d(TAG, "Applied queued ICE candidates: "
-                + applied + "/" + candidates.size());
+        Log.d(TAG,
+                "Applied queued ICE candidates: "
+                        + applied + "/" + candidates.size());
     }
 
     public VideoTrack getVideoTrack() {
@@ -440,6 +463,7 @@ videoTrack = factory.createVideoTrack(
             } catch (Exception e) {
                 Log.e(TAG, "Peer cleanup failed", e);
             }
+
             peerConnection = null;
         }
 
@@ -448,10 +472,13 @@ videoTrack = factory.createVideoTrack(
                 if (stopScreenCapturer && !projectionStopped) {
                     screenCapturer.stopCapture();
                 }
+
                 screenCapturer.dispose();
+
             } catch (Exception e) {
                 Log.e(TAG, "Screen capturer cleanup failed", e);
             }
+
             screenCapturer = null;
         }
 
