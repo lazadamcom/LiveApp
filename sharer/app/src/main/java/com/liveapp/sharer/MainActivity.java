@@ -121,13 +121,9 @@ remoteControlStatus.setPadding(0, 20, 0, 8);
 
 remoteControlButton = new Button(this);
 remoteControlButton.setText("Enable Remote Assistance");
-remoteControlButton.setOnClickListener(v -> {
-    Toast.makeText(
-            this,
-            "Remote assistance setup is not complete yet.",
-            Toast.LENGTH_SHORT
-    ).show();
-});
+remoteControlButton.setOnClickListener(v ->
+        openAccessibilitySettings()
+);
 
 layout.addView(remoteControlStatus);
 layout.addView(remoteControlButton);
