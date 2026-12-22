@@ -1,3 +1,4 @@
+
 package com.liveapp.controller;
 
 import android.app.Activity;
@@ -52,6 +53,14 @@ public class MainActivity extends Activity {
     private EglBase eglBase;
 
     private VideoTrack remoteVideoTrack;
+
+    private volatile int remoteVideoWidth = 0;
+    private volatile int remoteVideoHeight = 0;
+
+    private final VideoSink sizeObserver = frame -> {
+        remoteVideoWidth = frame.getRotatedWidth();
+        remoteVideoHeight = frame.getRotatedHeight();
+    };
 
     private final List<IceCandidate> pendingCandidates =
             new ArrayList<>();
@@ -208,7 +217,6 @@ public class MainActivity extends Activity {
                 )
         );
 
-        // Transparent touch layer above the received screen.
         touchOverlay = new View(this);
         touchOverlay.setBackgroundColor(Color.TRANSPARENT);
 
@@ -222,22 +230,19 @@ public class MainActivity extends Activity {
 
         touchOverlay.setOnTouchListener((view, event) -> {
 
-            int width = view.getWidth();
-            int height = view.getHeight();
-
-            if (width <= 0 || height <= 0) {
-                return true;
-            }
-
-            float x = event.getX() / width;
-            float y = event.getY() / height;
-
             switch (event.getAction()) {
 
                 case MotionEvent.ACTION_DOWN:
 
-                    touchStartX = clamp(x);
-                    touchStartY = clamp(y);
+                    float[] startPoint =
+                            mapToVideo(event.getX(), event.getY());
+
+                    if (startPoint == null) {
+                        return true;
+                    }
+
+                    touchStartX = startPoint[0];
+                    touchStartY = startPoint[1];
 
                     return true;
 
@@ -246,10 +251,17 @@ public class MainActivity extends Activity {
 
                 case MotionEvent.ACTION_UP:
 
-                    float startX = clamp(touchStartX);
-                    float startY = clamp(touchStartY);
-                    float endX = clamp(x);
-                    float endY = clamp(y);
+                    float[] endPoint =
+                            mapToVideo(event.getX(), event.getY());
+
+                    if (endPoint == null) {
+                        return true;
+                    }
+
+                    float startX = touchStartX;
+                    float startY = touchStartY;
+                    float endX = endPoint[0];
+                    float endY = endPoint[1];
 
                     float distanceX = Math.abs(endX - startX);
                     float distanceY = Math.abs(endY - startY);
@@ -279,6 +291,50 @@ public class MainActivity extends Activity {
         rendererInitialized = true;
     }
 
+    private float[] mapToVideo(float x, float y) {
+
+        int viewWidth = videoContainer.getWidth();
+        int viewHeight = videoContainer.getHeight();
+
+        int frameWidth = remoteVideoWidth;
+        int frameHeight = remoteVideoHeight;
+
+        if (viewWidth <= 0 || viewHeight <= 0
+                || frameWidth <= 0 || frameHeight <= 0) {
+            return null;
+        }
+
+        float videoAspect = (float) frameWidth / frameHeight;
+        float viewAspect = (float) viewWidth / viewHeight;
+
+        float displayedWidth;
+        float displayedHeight;
+        float offsetX;
+        float offsetY;
+
+        if (videoAspect > viewAspect) {
+            displayedWidth = viewWidth;
+            displayedHeight = viewWidth / videoAspect;
+            offsetX = 0;
+            offsetY = (viewHeight - displayedHeight) / 2f;
+        } else {
+            displayedHeight = viewHeight;
+            displayedWidth = viewHeight * videoAspect;
+            offsetX = (viewWidth - displayedWidth) / 2f;
+            offsetY = 0;
+        }
+
+        if (x < offsetX || x > offsetX + displayedWidth
+                || y < offsetY || y > offsetY + displayedHeight) {
+            return null;
+        }
+
+        return new float[] {
+                clamp((x - offsetX) / displayedWidth),
+                clamp((y - offsetY) / displayedHeight)
+        };
+    }
+
     private float clamp(float value) {
         return Math.max(0f, Math.min(1f, value));
     }
@@ -291,7 +347,6 @@ public class MainActivity extends Activity {
             float y2
     ) {
 
-        // Commands are only sent during an approved active session.
         if (!connectionStarted
                 || disconnecting
                 || roomRef == null
@@ -427,8 +482,8 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Insert your NEW private Metered credentials here.
-        // Do not publish or share the actual values.
+        // Enter your NEW private TURN credentials here.
+        // Do not paste them into chat or publish them in a public repository.
         String turnUsername = "b8f1a70f0c881240f1becb55";
         String turnPassword = "pOLac957Aup5ca4h";
 
@@ -564,10 +619,13 @@ public class MainActivity extends Activity {
 
                                 if (remoteVideoTrack != null) {
                                     remoteVideoTrack.removeSink(videoRenderer);
+                                    remoteVideoTrack.removeSink(sizeObserver);
                                 }
 
                                 remoteVideoTrack = receivedTrack;
+
                                 remoteVideoTrack.addSink(videoRenderer);
+                                remoteVideoTrack.addSink(sizeObserver);
 
                                 setStatus("Receiving Sharer's screen");
                             });
@@ -893,10 +951,14 @@ public class MainActivity extends Activity {
             }
         }
 
-        if (remoteVideoTrack != null && videoRenderer != null) {
+        if (remoteVideoTrack != null) {
             remoteVideoTrack.removeSink(videoRenderer);
+            remoteVideoTrack.removeSink(sizeObserver);
             remoteVideoTrack = null;
         }
+
+        remoteVideoWidth = 0;
+        remoteVideoHeight = 0;
 
         PeerConnection oldPeer = peerConnection;
         peerConnection = null;
