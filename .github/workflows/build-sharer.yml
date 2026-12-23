@@ -32,6 +32,10 @@ jobs:
         with:
           gradle-version: '8.9'
 
+            - name: Generate APK SHA-256
+        run: |
+          sha256sum sharer/app/build/outputs/apk/debug/app-debug.apk
+
       - name: Build APK
         working-directory: sharer
         env:
