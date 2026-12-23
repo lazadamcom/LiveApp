@@ -52,7 +52,6 @@ public class MainActivity extends Activity {
     private TextView statusText;
     private TextView roomText;
     private TextView remoteControlStatus;
-    private TextView shareButtonText;
 
     private Button shareButton;
     private Button copyButton;
@@ -72,7 +71,7 @@ public class MainActivity extends Activity {
 
     private final int BG = 0xFF09090B;
     private final int CARD = 0xFF15151B;
-    private final int WHITE = 0xFFF8FAFC;
+    private final int WHITE = 0xFFFFFFFF;
     private final int MUTED = 0xFF9696A5;
     private final int BLUE = 0xFF3978F6;
     private final int GREEN = 0xFF55D69A;
@@ -98,58 +97,38 @@ public class MainActivity extends Activity {
                 .getDisplayMetrics().density + 0.5f);
     }
 
-    private GradientDrawable shape(int color, int strokeColor) {
+    private GradientDrawable shape(int color) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
-        drawable.setCornerRadius(dp(20));
-        if (strokeColor != 0) {
-            drawable.setStroke(dp(1), strokeColor);
-        }
+        drawable.setCornerRadius(dp(18));
         return drawable;
     }
 
-    private TextView text(String value, float size, int color) {
+    private TextView makeText(String value, float size, int color) {
         TextView view = new TextView(this);
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setGravity(Gravity.CENTER);
         return view;
     }
 
-    private TextView sectionLabel(String value) {
-        TextView view = text(value, 12, MUTED);
-        view.setTypeface(null, Typeface.BOLD);
-        view.setLetterSpacing(0.08f);
-        return view;
-    }
-
-    private Button styledButton(String value, int backgroundColor) {
+    private Button makeButton(String value, int color) {
         Button button = new Button(this);
         button.setText(value);
         button.setTextSize(14);
-        button.setTextColor(Color.WHITE);
+        button.setTextColor(WHITE);
         button.setAllCaps(false);
         button.setTypeface(null, Typeface.BOLD);
-        button.setBackground(shape(backgroundColor, 0));
-        button.setPadding(dp(18), dp(8), dp(18), dp(8));
-        button.setMinHeight(dp(54));
+        button.setBackground(shape(color));
+        button.setMinHeight(dp(52));
         button.setStateListAnimator(null);
         return button;
     }
 
-    private LinearLayout card() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(19), dp(20), dp(19));
-        box.setBackground(shape(CARD, 0xFF25252E));
-        return box;
-    }
-
     private void addGap(LinearLayout parent, int height) {
         View gap = new View(this);
-        parent.addView(gap, new LinearLayout.LayoutParams(
-                1, dp(height)));
+        parent.addView(gap, new LinearLayout.LayoutParams(1, dp(height)));
     }
 
     private void createScreen() {
@@ -160,165 +139,92 @@ public class MainActivity extends Activity {
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(22), dp(24), dp(22), dp(28));
+        layout.setGravity(Gravity.CENTER_HORIZONTAL);
+        layout.setPadding(dp(22), dp(25), dp(22), dp(25));
         layout.setBackgroundColor(BG);
 
         LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setGravity(Gravity.CENTER);
         header.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView logo = text("L", 22, Color.WHITE);
+        TextView logo = makeText("L", 21, WHITE);
         logo.setTypeface(null, Typeface.BOLD);
-        logo.setGravity(Gravity.CENTER);
-        logo.setBackground(shape(BLUE, 0));
-        header.addView(logo, new LinearLayout.LayoutParams(
-                dp(43), dp(43)));
+        logo.setBackground(shape(BLUE));
+        header.addView(logo, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
-        TextView brand = text("LiveApp", 21, WHITE);
+        TextView brand = makeText("LiveApp", 23, WHITE);
         brand.setTypeface(null, Typeface.BOLD);
         LinearLayout.LayoutParams brandParams =
-                new LinearLayout.LayoutParams(
-                        0, -2, 1);
-        brandParams.leftMargin = dp(12);
+                new LinearLayout.LayoutParams(-2, dp(45));
+        brandParams.leftMargin = dp(10);
         header.addView(brand, brandParams);
-
-        TextView liveTag = text("LIVE PAGE", 10, GREEN);
-        liveTag.setTypeface(null, Typeface.BOLD);
-        liveTag.setPadding(dp(12), dp(8), dp(12), dp(8));
-        liveTag.setBackground(shape(0xFF153328, 0));
-        header.addView(liveTag);
 
         layout.addView(header);
 
         addGap(layout, 35);
 
-        TextView eyebrow = sectionLabel("PRIVATE SCREEN CONNECTION");
-        layout.addView(eyebrow);
-
-        addGap(layout, 9);
-
-        TextView heading = text("Your screen.\nYour connection.",
-                30, WHITE);
-        heading.setTypeface(null, Typeface.BOLD);
-        heading.setLineSpacing(dp(3), 1f);
-        layout.addView(heading);
-
-        addGap(layout, 9);
-
-        TextView description = text(
-                "Connect your Controller securely. You stay in control " +
-                "and approve every connection request.",
-                14, MUTED);
-        description.setLineSpacing(dp(4), 1f);
-        layout.addView(description);
-
-        addGap(layout, 26);
-
-        LinearLayout statusCard = card();
-
-        LinearLayout statusHeader = new LinearLayout(this);
-        statusHeader.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView statusTitle = text("CONNECTION STATUS", 11, MUTED);
-        statusTitle.setTypeface(null, Typeface.BOLD);
-        statusHeader.addView(statusTitle);
-
-        statusCard.addView(statusHeader);
-
-        addGap(statusCard, 12);
-
-        statusText = text("Connecting to LiveApp...",
-                15, WHITE);
-        statusText.setTypeface(null, Typeface.BOLD);
-        statusText.setLineSpacing(dp(3), 1f);
-        statusCard.addView(statusText);
-
-        layout.addView(statusCard);
-
-        addGap(layout, 16);
-
-        LinearLayout pairingCard = card();
-
-        pairingCard.addView(sectionLabel("YOUR PAIRING ID"));
-
-        addGap(pairingCard, 12);
-
-        roomText = text("Your ID will appear here after connection.",
-                14, WHITE);
-        roomText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        roomText.setGravity(Gravity.CENTER_VERTICAL);
-        roomText.setLineSpacing(dp(4), 1f);
-        pairingCard.addView(roomText);
-
-        addGap(pairingCard, 15);
-
-        copyButton = styledButton("Copy Pairing ID", 0xFF292A35);
-        copyButton.setVisibility(View.GONE);
-        copyButton.setOnClickListener(v -> copyPairingId());
-        pairingCard.addView(copyButton);
-
-        layout.addView(pairingCard);
-
-        addGap(layout, 16);
-
-        shareButton = styledButton("Share Screen", BLUE);
-        shareButton.setEnabled(false);
-        shareButton.setAlpha(0.65f);
-        shareButton.setOnClickListener(v -> openOrRestoreRoom());
-
-        layout.addView(shareButton);
-
-        addGap(layout, 9);
-
-        TextView permissionNote = text(
-                "Screen sharing starts only after you approve Android's permission.",
-                12, MUTED);
-        permissionNote.setGravity(Gravity.CENTER);
-        permissionNote.setLineSpacing(dp(3), 1f);
-        layout.addView(permissionNote);
-
-        addGap(layout, 24);
-
-        LinearLayout remoteCard = card();
-
-        remoteCard.addView(sectionLabel("REMOTE ASSISTANCE"));
-
-        addGap(remoteCard, 10);
-
-        remoteControlStatus = text(
-                "Accessibility permission: NOT ENABLED",
-                14, 0xFFFF8888);
-        remoteControlStatus.setTypeface(null, Typeface.BOLD);
-        remoteControlStatus.setLineSpacing(dp(3), 1f);
-        remoteCard.addView(remoteControlStatus);
-
-        addGap(remoteCard, 8);
-
-        TextView remoteDescription = text(
-                "Enable this Android permission only when you want " +
-                "to use LiveApp's approved remote assistance features.",
-                12, MUTED);
-        remoteDescription.setLineSpacing(dp(3), 1f);
-        remoteCard.addView(remoteDescription);
-
-        addGap(remoteCard, 14);
-
-        remoteControlButton = styledButton(
-                "Open Accessibility Settings", 0xFF292A35);
-        remoteControlButton.setOnClickListener(v ->
-                openAccessibilitySettings());
-        remoteCard.addView(remoteControlButton);
-
-        layout.addView(remoteCard);
+        statusText = makeText("Connecting...", 14, MUTED);
+        statusText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        statusText.setBackground(shape(CARD));
+        layout.addView(statusText, new LinearLayout.LayoutParams(
+                -1, -2));
 
         addGap(layout, 22);
 
-        TextView footer = text(
-                "LIVEAPP  •  PRIVATE CONNECTION  •  OWNER CONTROLLED",
-                9, 0xFF686875);
-        footer.setGravity(Gravity.CENTER);
-        footer.setLetterSpacing(0.06f);
-        layout.addView(footer);
+        LinearLayout pairingCard = new LinearLayout(this);
+        pairingCard.setOrientation(LinearLayout.VERTICAL);
+        pairingCard.setGravity(Gravity.CENTER);
+        pairingCard.setPadding(dp(17), dp(20), dp(17), dp(17));
+        pairingCard.setBackground(shape(CARD));
+
+        TextView pairingLabel = makeText(
+                "PAIRING ID", 11, MUTED);
+        pairingLabel.setTypeface(null, Typeface.BOLD);
+        pairingCard.addView(pairingLabel);
+
+        addGap(pairingCard, 12);
+
+        roomText = makeText("Connecting...", 13, WHITE);
+        roomText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        roomText.setPadding(dp(4), dp(4), dp(4), dp(4));
+        pairingCard.addView(roomText);
+
+        addGap(pairingCard, 13);
+
+        copyButton = makeButton("Copy ID", 0xFF292A35);
+        copyButton.setVisibility(View.GONE);
+        copyButton.setOnClickListener(v -> copyPairingId());
+        pairingCard.addView(copyButton, new LinearLayout.LayoutParams(
+                -1, -2));
+
+        layout.addView(pairingCard, new LinearLayout.LayoutParams(
+                -1, -2));
+
+        addGap(layout, 18);
+
+        shareButton = makeButton("Share Screen", BLUE);
+        shareButton.setEnabled(false);
+        shareButton.setAlpha(0.6f);
+        shareButton.setOnClickListener(v -> openOrRestoreRoom());
+
+        layout.addView(shareButton, new LinearLayout.LayoutParams(
+                -1, -2));
+
+        addGap(layout, 24);
+
+        remoteControlStatus = makeText(
+                "Remote Assistance: OFF", 13, 0xFFFF8888);
+        layout.addView(remoteControlStatus);
+
+        addGap(layout, 8);
+
+        remoteControlButton = makeButton(
+                "Remote Assistance Settings", 0xFF292A35);
+        remoteControlButton.setOnClickListener(v ->
+                openAccessibilitySettings());
+
+        layout.addView(remoteControlButton,
+                new LinearLayout.LayoutParams(-1, -2));
 
         scroll.addView(layout);
         setContentView(scroll);
@@ -348,7 +254,7 @@ public class MainActivity extends Activity {
     }
 
     private void onFirebaseReady() {
-        statusText.setText("Connected. Restoring your pairing...");
+        statusText.setText("Connected");
         shareButton.setEnabled(true);
         shareButton.setAlpha(1f);
         restoreSavedRoom();
@@ -362,15 +268,14 @@ public class MainActivity extends Activity {
         String savedId = preferences.getString(PREF_ROOM_ID, null);
 
         if (savedId == null || savedId.trim().isEmpty()) {
-            statusText.setText(
-                    "Ready. Tap Share Screen to create your pairing ID.");
+            statusText.setText("Ready");
             return;
         }
 
         roomId = savedId;
         roomRef = database.child("rooms").child(roomId);
 
-        statusText.setText("Restoring your existing pairing...");
+        statusText.setText("Restoring pairing...");
 
         roomRef.child("meta").get()
                 .addOnSuccessListener(snapshot -> {
@@ -379,7 +284,7 @@ public class MainActivity extends Activity {
                             FirebaseAuth.getInstance().getCurrentUser();
 
                     if (user == null) {
-                        statusText.setText("Authentication unavailable.");
+                        statusText.setText("Authentication unavailable");
                         return;
                     }
 
@@ -415,9 +320,7 @@ public class MainActivity extends Activity {
                         shareButton.setEnabled(true);
                         shareButton.setAlpha(1f);
 
-                        statusText.setText(
-                                "Previously approved Controller found. " +
-                                "Tap Resume Screen Sharing to authorize capture again.");
+                        statusText.setText("Controller approved");
 
                     } else {
 
@@ -428,16 +331,14 @@ public class MainActivity extends Activity {
                         shareButton.setEnabled(true);
                         shareButton.setAlpha(1f);
 
-                        statusText.setText(
-                                "Pairing restored. Waiting for Controller...");
+                        statusText.setText("Waiting for Controller");
                         listenForRequests();
                     }
                 })
                 .addOnFailureListener(error -> {
                     android.util.Log.e(TAG,
                             "Could not restore room", error);
-                    statusText.setText(
-                            "Could not restore pairing. Check your connection.");
+                    statusText.setText("Pairing restore failed");
                 });
     }
 
@@ -451,7 +352,7 @@ public class MainActivity extends Activity {
                     FirebaseAuth.getInstance().getCurrentUser();
 
             if (user == null) {
-                statusText.setText("Not connected to Firebase.");
+                statusText.setText("Not connected");
                 return;
             }
 
@@ -474,8 +375,7 @@ public class MainActivity extends Activity {
         }
 
         if (waitingForApproval) {
-            statusText.setText(
-                    "Waiting for Controller approval request...");
+            statusText.setText("Waiting for Controller");
             return;
         }
 
@@ -526,8 +426,7 @@ public class MainActivity extends Activity {
                     shareButton.setEnabled(true);
                     shareButton.setAlpha(1f);
 
-                    statusText.setText(
-                            "Pairing created. Waiting for Controller...");
+                    statusText.setText("Waiting for Controller");
                     listenForRequests();
                 })
                 .addOnFailureListener(error -> {
@@ -535,7 +434,7 @@ public class MainActivity extends Activity {
                     android.util.Log.e(TAG,
                             "Could not create session", error);
 
-                    statusText.setText("Could not create session.");
+                    statusText.setText("Session creation failed");
                     shareButton.setEnabled(true);
                     shareButton.setAlpha(1f);
                 });
@@ -610,7 +509,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onCancelled(DatabaseError error) {
-                statusText.setText("Pairing request listener failed");
+                statusText.setText("Request listener failed");
                 android.util.Log.e(TAG,
                         "Request listener failed",
                         error.toException());
@@ -639,8 +538,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Reject", (dialog, which) -> {
                     approvalDialogOpen = false;
                     waitingForApproval = true;
-                    statusText.setText(
-                            "Request rejected. Waiting for another request.");
+                    statusText.setText("Request rejected");
                 })
                 .setOnCancelListener(dialog -> {
                     approvalDialogOpen = false;
@@ -663,26 +561,25 @@ public class MainActivity extends Activity {
         roomRef.child("meta")
                 .updateChildren(updates)
                 .addOnSuccessListener(unused -> {
-                    statusText.setText(
-                            "Controller approved. Requesting screen permission...");
+                    statusText.setText("Controller approved");
                     requestScreenCapture();
                 })
                 .addOnFailureListener(error -> {
                     android.util.Log.e(TAG,
                             "Approval failed", error);
-                    resetApproval("Approval failed.");
+                    resetApproval("Approval failed");
                 });
     }
 
     private void requestScreenCapture() {
 
         if (projectionManager == null) {
-            resetApproval("Screen capture is unavailable.");
+            resetApproval("Screen capture unavailable");
             return;
         }
 
         if (approvedControllerUid == null) {
-            statusText.setText("Controller approval is required.");
+            statusText.setText("Approval required");
             return;
         }
 
@@ -690,10 +587,9 @@ public class MainActivity extends Activity {
 
         screenPermissionPending = true;
         shareButton.setEnabled(false);
-        shareButton.setAlpha(0.65f);
+        shareButton.setAlpha(0.6f);
 
-        statusText.setText(
-                "Please approve Android's screen-sharing permission.");
+        statusText.setText("Approve screen-sharing permission");
 
         try {
             startActivityForResult(
@@ -703,8 +599,7 @@ public class MainActivity extends Activity {
             screenPermissionPending = false;
             android.util.Log.e(TAG,
                     "Could not request screen capture", e);
-            resetApproval(
-                    "Could not request screen capture permission.");
+            resetApproval("Screen permission request failed");
         }
     }
 
@@ -742,18 +637,16 @@ public class MainActivity extends Activity {
                 shareButton.setEnabled(false);
                 shareButton.setAlpha(1f);
 
-                statusText.setText(
-                        "Screen sharing started. Your session is active.");
+                statusText.setText("Screen sharing active");
 
             } catch (Exception e) {
                 android.util.Log.e(TAG,
                         "Could not start sharing service", e);
-                resetApproval("Could not start screen sharing.");
+                resetApproval("Could not start screen sharing");
             }
 
         } else {
-            resetApproval(
-                    "Screen sharing permission was not granted.");
+            resetApproval("Screen permission not granted");
         }
     }
 
@@ -776,9 +669,7 @@ public class MainActivity extends Activity {
         shareButton.setEnabled(true);
         shareButton.setAlpha(1f);
 
-        statusText.setText(
-                message + " Waiting for another request.");
-
+        statusText.setText(message);
         listenForRequests();
     }
 
@@ -815,7 +706,7 @@ public class MainActivity extends Activity {
             startActivity(intent);
         } catch (Exception e) {
             Toast.makeText(this,
-                    "Could not open Accessibility Settings.",
+                    "Could not open Accessibility Settings",
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -829,13 +720,13 @@ public class MainActivity extends Activity {
 
             if (isAccessibilityServiceEnabled()) {
                 remoteControlStatus.setText(
-                        "Accessibility permission: ENABLED");
+                        "Remote Assistance: ON");
                 remoteControlStatus.setTextColor(GREEN);
                 remoteControlButton.setText(
-                        "Open Accessibility Settings");
+                        "Accessibility Settings");
             } else {
                 remoteControlStatus.setText(
-                        "Accessibility permission: NOT ENABLED");
+                        "Remote Assistance: OFF");
                 remoteControlStatus.setTextColor(0xFFFF8888);
                 remoteControlButton.setText(
                         "Enable Remote Assistance");
