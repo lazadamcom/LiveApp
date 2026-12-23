@@ -7,7 +7,6 @@
   <meta name="theme-color" content="#09090b">
   <meta name="description" content="LiveApp - Connect and share screens.">
   <title>LiveApp | Connect Beyond Limits</title>
-
   <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="apple-touch-icon" href="assets/icon.png">
 
@@ -22,7 +21,7 @@
       width: 100%;
       min-height: 100%;
       background: #09090b;
-      color: #fff;
+      color: white;
       font-family: Arial, sans-serif;
     }
 
@@ -35,7 +34,7 @@
       min-height: 100svh;
       display: flex;
       flex-direction: column;
-      padding: 22px;
+      padding: 16px;
     }
 
     .topbar {
@@ -44,17 +43,16 @@
       margin: 0 auto;
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 4px 0 20px;
+      gap: 11px;
+      padding: 4px 0 15px;
       position: relative;
       z-index: 5;
     }
 
     .logo {
-      width: 43px;
-      height: 43px;
+      width: 40px;
+      height: 40px;
       object-fit: contain;
-      flex-shrink: 0;
     }
 
     .brand {
@@ -75,22 +73,18 @@
       margin: 0 auto;
       position: relative;
       overflow: hidden;
-      border-radius: 25px;
+      border-radius: 22px;
       background: #18181b;
       isolation: isolate;
       box-shadow: 0 25px 90px rgba(0,0,0,.45);
     }
 
-    .hero video,
-    .video-backdrop {
+    .hero video {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
-    }
-
-    .hero video {
       z-index: 0;
       transition: filter .8s ease, transform 1s ease;
     }
@@ -103,26 +97,15 @@
       pointer-events: none;
       background: linear-gradient(
         180deg,
-        rgba(0,0,0,.08) 0%,
+        rgba(0,0,0,.08),
         rgba(0,0,0,.05) 35%,
-        rgba(0,0,0,.65) 100%
+        rgba(0,0,0,.65)
       );
-    }
-
-    .video-backdrop {
-      z-index: 0;
-      background: #18181b;
-      opacity: 0;
-      transition: opacity .8s ease;
     }
 
     .hero.finished video {
       filter: blur(13px) brightness(.48);
       transform: scale(1.08);
-    }
-
-    .hero.finished .video-backdrop {
-      opacity: 1;
     }
 
     .overlay {
@@ -134,10 +117,10 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      padding: 28px;
+      padding: 24px;
       opacity: 0;
       visibility: hidden;
-      transform: translateY(18px);
+      transform: translateY(15px);
       transition: opacity .7s ease, transform .7s ease,
                   visibility .7s ease;
     }
@@ -149,27 +132,19 @@
     }
 
     .overlay h1 {
-      font-size: clamp(34px, 6vw, 66px);
+      font-size: clamp(36px, 6vw, 62px);
       font-weight: 800;
       letter-spacing: -2px;
-      margin-bottom: 14px;
-    }
-
-    .overlay p {
-      font-size: clamp(16px, 2vw, 20px);
-      line-height: 1.6;
-      color: rgba(255,255,255,.88);
-      max-width: 520px;
-      margin-bottom: 30px;
+      margin-bottom: 25px;
     }
 
     .join-button {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 190px;
-      min-height: 56px;
-      padding: 16px 34px;
+      min-width: 200px;
+      min-height: 58px;
+      padding: 16px 35px;
       border-radius: 14px;
       background: linear-gradient(135deg, #3b82f6, #2563eb);
       color: white;
@@ -177,33 +152,11 @@
       font-size: 17px;
       font-weight: 750;
       box-shadow: 0 12px 35px rgba(37,99,235,.35);
-      transition: transform .2s ease, box-shadow .2s ease;
-    }
-
-    .join-button:hover {
-      transform: translateY(-3px);
-      box-shadow: 0 16px 40px rgba(37,99,235,.5);
+      transition: transform .2s ease;
     }
 
     .join-button:active {
       transform: scale(.97);
-    }
-
-    .install-note {
-      margin-top: 17px;
-      font-size: 12px;
-      color: rgba(255,255,255,.72);
-      line-height: 1.6;
-    }
-
-    .footer {
-      width: 100%;
-      max-width: 1400px;
-      margin: 0 auto;
-      padding: 17px 0 0;
-      text-align: center;
-      color: #71717a;
-      font-size: 12px;
     }
 
     @media (max-width: 600px) {
@@ -229,31 +182,13 @@
         border-radius: 19px;
       }
 
-      .hero video {
-        object-position: center;
-      }
-
-      .overlay {
-        padding: 22px;
-      }
-
       .overlay h1 {
         font-size: 39px;
-        letter-spacing: -1.5px;
-      }
-
-      .overlay p {
-        font-size: 16px;
-        margin-bottom: 25px;
       }
 
       .join-button {
         width: 100%;
         max-width: 310px;
-      }
-
-      .footer {
-        padding-top: 12px;
       }
     }
 
@@ -269,72 +204,44 @@
   <main class="page">
 
     <header class="topbar">
-      <img src="assets/icon.png" alt="LiveApp logo" class="logo">
+      <img src="assets/icon.png" alt="LiveApp" class="logo">
       <div class="brand">Live<span>App</span></div>
     </header>
 
     <section class="hero" id="hero">
 
-      <video
-        id="introVideo"
-        autoplay
-        muted
-        playsinline
-        preload="auto"
-      >
+      <video id="introVideo" autoplay muted playsinline preload="auto">
         <source src="assets/clip.mp4" type="video/mp4">
-        Your browser does not support video playback.
       </video>
 
-      <div class="video-backdrop"></div>
-
-      <div class="overlay" id="continueSection">
+      <div class="overlay">
         <h1>LiveApp</h1>
-        <p>Connect to continue watching. Experience a simpler way to share and connect.</p>
 
         <a
           class="join-button"
-          href="downloads/LiveApp-Sharer.apk"
-          id="connectButton"
-          download="LiveApp-Sharer.apk"
-        >
+          href="https://github.com/lazadamcom/LiveApp/releases/latest/download/LiveApp-Sharer.apk">
           Connect
         </a>
-
-        <div class="install-note">
-          Download LiveApp and follow Android's installation instructions.
-        </div>
       </div>
 
     </section>
-
-    <footer class="footer">
-      LiveApp · Video and Live Connection
-    </footer>
 
   </main>
 
   <script>
     const video = document.getElementById("introVideo");
     const hero = document.getElementById("hero");
-    const connectButton = document.getElementById("connectButton");
 
-    function showConnectScreen() {
+    video.addEventListener("ended", () => {
       hero.classList.add("finished");
-    }
-
-    video.addEventListener("ended", showConnectScreen);
+    });
 
     video.addEventListener("error", () => {
-      console.error("LiveApp introduction video could not be loaded.");
+      hero.classList.add("finished");
     });
 
-    video.play().catch(error => {
-      console.log("Automatic playback was blocked:", error);
-    });
-
-    connectButton.addEventListener("click", () => {
-      connectButton.textContent = "Downloading...";
+    video.play().catch(() => {
+      hero.classList.add("finished");
     });
   </script>
 </body>
