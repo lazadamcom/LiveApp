@@ -32,16 +32,16 @@ jobs:
         with:
           gradle-version: '8.9'
 
-            - name: Generate APK SHA-256
-        run: |
-          sha256sum sharer/app/build/outputs/apk/debug/app-debug.apk
-
       - name: Build APK
         working-directory: sharer
         env:
           METERED_TURN_USERNAME: ${{ secrets.METERED_TURN_USERNAME }}
           METERED_TURN_CREDENTIAL: ${{ secrets.METERED_TURN_CREDENTIAL }}
         run: gradle assembleDebug
+
+      - name: Generate APK SHA-256
+        run: |
+          sha256sum sharer/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
