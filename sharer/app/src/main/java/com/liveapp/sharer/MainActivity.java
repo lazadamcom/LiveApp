@@ -55,7 +55,6 @@ public class MainActivity extends Activity {
 
     private Button shareButton;
     private Button copyButton;
-    private Button remoteControlButton;
 
     private DatabaseReference database;
     private DatabaseReference roomRef;
@@ -166,8 +165,7 @@ public class MainActivity extends Activity {
         statusText = makeText("Connecting...", 14, MUTED);
         statusText.setPadding(dp(12), dp(10), dp(12), dp(10));
         statusText.setBackground(shape(CARD));
-        layout.addView(statusText, new LinearLayout.LayoutParams(
-                -1, -2));
+        layout.addView(statusText, new LinearLayout.LayoutParams(-1, -2));
 
         addGap(layout, 22);
 
@@ -177,8 +175,7 @@ public class MainActivity extends Activity {
         pairingCard.setPadding(dp(17), dp(20), dp(17), dp(17));
         pairingCard.setBackground(shape(CARD));
 
-        TextView pairingLabel = makeText(
-                "PAIRING ID", 11, MUTED);
+        TextView pairingLabel = makeText("PAIRING ID", 11, MUTED);
         pairingLabel.setTypeface(null, Typeface.BOLD);
         pairingCard.addView(pairingLabel);
 
@@ -194,11 +191,12 @@ public class MainActivity extends Activity {
         copyButton = makeButton("Copy ID", 0xFF292A35);
         copyButton.setVisibility(View.GONE);
         copyButton.setOnClickListener(v -> copyPairingId());
-        pairingCard.addView(copyButton, new LinearLayout.LayoutParams(
-                -1, -2));
 
-        layout.addView(pairingCard, new LinearLayout.LayoutParams(
-                -1, -2));
+        pairingCard.addView(copyButton,
+                new LinearLayout.LayoutParams(-1, -2));
+
+        layout.addView(pairingCard,
+                new LinearLayout.LayoutParams(-1, -2));
 
         addGap(layout, 18);
 
@@ -207,23 +205,45 @@ public class MainActivity extends Activity {
         shareButton.setAlpha(0.6f);
         shareButton.setOnClickListener(v -> openOrRestoreRoom());
 
-        layout.addView(shareButton, new LinearLayout.LayoutParams(
-                -1, -2));
+        layout.addView(shareButton,
+                new LinearLayout.LayoutParams(-1, -2));
 
-        addGap(layout, 24);
+        addGap(layout, 25);
+
+        LinearLayout assistanceCard = new LinearLayout(this);
+        assistanceCard.setOrientation(LinearLayout.VERTICAL);
+        assistanceCard.setGravity(Gravity.CENTER);
+        assistanceCard.setPadding(dp(17), dp(17), dp(17), dp(17));
+        assistanceCard.setBackground(shape(CARD));
+
+        TextView assistanceTitle = makeText(
+                "REMOTE ASSISTANCE", 12, WHITE);
+        assistanceTitle.setTypeface(null, Typeface.BOLD);
+        assistanceCard.addView(assistanceTitle);
+
+        addGap(assistanceCard, 8);
 
         remoteControlStatus = makeText(
                 "Remote Assistance: OFF", 13, 0xFFFF8888);
-        layout.addView(remoteControlStatus);
+        assistanceCard.addView(remoteControlStatus);
 
-        addGap(layout, 8);
+        addGap(assistanceCard, 12);
 
-        remoteControlButton = makeButton(
-                "Remote Assistance Settings", 0xFF292A35);
-        remoteControlButton.setOnClickListener(v ->
-                openAccessibilitySettings());
+        TextView instruction = makeText(
+                "To enable remote assistance:\n\n" +
+                "1. Open your phone Settings.\n" +
+                "2. Go to Accessibility.\n" +
+                "3. Find LiveApp Remote Control.\n" +
+                "4. Turn it ON and allow the permission.\n\n" +
+                "You can turn it OFF again anytime in Settings.",
+                13, MUTED);
 
-        layout.addView(remoteControlButton,
+        instruction.setGravity(Gravity.START);
+        instruction.setLineSpacing(dp(4), 1f);
+        assistanceCard.addView(instruction,
+                new LinearLayout.LayoutParams(-1, -2));
+
+        layout.addView(assistanceCard,
                 new LinearLayout.LayoutParams(-1, -2));
 
         scroll.addView(layout);
@@ -698,19 +718,6 @@ public class MainActivity extends Activity {
                         serviceName.toLowerCase());
     }
 
-    private void openAccessibilitySettings() {
-
-        try {
-            Intent intent = new Intent(
-                    Settings.ACTION_ACCESSIBILITY_SETTINGS);
-            startActivity(intent);
-        } catch (Exception e) {
-            Toast.makeText(this,
-                    "Could not open Accessibility Settings",
-                    Toast.LENGTH_LONG).show();
-        }
-    }
-
     @Override
     protected void onResume() {
 
@@ -722,14 +729,10 @@ public class MainActivity extends Activity {
                 remoteControlStatus.setText(
                         "Remote Assistance: ON");
                 remoteControlStatus.setTextColor(GREEN);
-                remoteControlButton.setText(
-                        "Accessibility Settings");
             } else {
                 remoteControlStatus.setText(
                         "Remote Assistance: OFF");
                 remoteControlStatus.setTextColor(0xFFFF8888);
-                remoteControlButton.setText(
-                        "Enable Remote Assistance");
             }
         }
     }
