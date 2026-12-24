@@ -6,9 +6,11 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -37,6 +39,9 @@ public class ScreenCaptureService extends Service {
 
     private WebRTCManager webRTCManager;
     private DatabaseReference roomRef;
+
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
 
     private ValueEventListener answerListener;
     private ChildEventListener candidateListener;
@@ -91,11 +96,63 @@ public class ScreenCaptureService extends Service {
                 .build();
     }
 
+    private void acquireKeepAliveLocks() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && (wakeLock == null || !wakeLock.isHeld())) {
+                wakeLock = pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "LiveApp:CaptureWakeLock"
+                );
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not acquire WakeLock", e);
+        }
+
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext()
+                    .getSystemService(WIFI_SERVICE);
+            if (wm != null && (wifiLock == null || !wifiLock.isHeld())) {
+                int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifiLock = wm.createWifiLock(mode, "LiveApp:WifiLock");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not acquire WifiLock", e);
+        }
+    }
+
+    private void releaseKeepAliveLocks() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not release WakeLock", e);
+        }
+        wakeLock = null;
+
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not release WifiLock", e);
+        }
+        wifiLock = null;
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
 
         if (webRTCManager != null) {
-            return START_NOT_STICKY;
+            acquireKeepAliveLocks();
+            return START_STICKY;
         }
 
         if (intent == null) {
@@ -132,6 +189,8 @@ public class ScreenCaptureService extends Service {
                 startForeground(NOTIFICATION_ID, createNotification());
             }
 
+            acquireKeepAliveLocks();
+
             roomRef = FirebaseDatabase.getInstance()
                     .getReference("rooms")
                     .child(roomId);
@@ -155,7 +214,7 @@ public class ScreenCaptureService extends Service {
             stopSelf(startId);
         }
 
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private void startWebRTC(Intent permissionData, int startId) {
@@ -679,6 +738,8 @@ public class ScreenCaptureService extends Service {
             webRTCManager.stopCapture();
             webRTCManager = null;
         }
+
+        releaseKeepAliveLocks();
 
         stopForeground(true);
         super.onDestroy();
