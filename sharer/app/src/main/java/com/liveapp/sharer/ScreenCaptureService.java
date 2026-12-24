@@ -1,4 +1,3 @@
-
 package com.liveapp.sharer;
 
 import android.app.Notification;
@@ -489,7 +488,12 @@ public class ScreenCaptureService extends Service {
                     return;
                 }
 
-                if (!"TAP".equals(type) && !"SWIPE".equals(type)) {
+                boolean isNavigation =
+                        "NAV_BACK".equals(type) || "NAV_HOME".equals(type);
+
+                if (!"TAP".equals(type)
+                        && !"SWIPE".equals(type)
+                        && !isNavigation) {
                     return;
                 }
 
@@ -625,7 +629,7 @@ public class ScreenCaptureService extends Service {
                         }
 
                         boolean dispatched =
-                                RemoteControlAccessibilityService.performGesture(
+                                RemoteControlAccessibilityService.performCommand(
                                         type,
                                         x,
                                         y,
@@ -634,7 +638,7 @@ public class ScreenCaptureService extends Service {
                                 );
 
                         Log.d(TAG,
-                                "Remote gesture result: " + dispatched);
+                                "Remote command result: " + dispatched);
                     }
 
                     @Override
