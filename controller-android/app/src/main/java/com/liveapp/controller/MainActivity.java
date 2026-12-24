@@ -1,26 +1,46 @@
-
 package com.liveapp.controller;
 
 import android.app.Activity;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.graphics.Color;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.FrameLayout;
-import android.util.Log;
-
-import org.webrtc.*;
 
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.database.*;
+import com.google.firebase.database.ChildEventListener;
+import com.google.firebase.database.DataSnapshot;
+import com.google.firebase.database.DatabaseError;
+import com.google.firebase.database.DatabaseReference;
+import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ValueEventListener;
+
+import org.webrtc.DefaultVideoDecoderFactory;
+import org.webrtc.DefaultVideoEncoderFactory;
+import org.webrtc.EglBase;
+import org.webrtc.IceCandidate;
+import org.webrtc.MediaConstraints;
+import org.webrtc.MediaStream;
+import org.webrtc.MediaStreamTrack;
+import org.webrtc.PeerConnection;
+import org.webrtc.PeerConnectionFactory;
+import org.webrtc.RendererCommon;
+import org.webrtc.RtpReceiver;
+import org.webrtc.SdpObserver;
+import org.webrtc.SessionDescription;
+import org.webrtc.SurfaceViewRenderer;
+import org.webrtc.VideoSink;
+import org.webrtc.VideoTrack;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,10 +53,13 @@ public class MainActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
+    private FrameLayout rootContainer;
+    private LinearLayout controlsPanel;
     private EditText pairingInput;
     private TextView statusText;
     private Button connectButton;
     private Button disconnectButton;
+    private Button exitFullscreenButton;
 
     private FrameLayout videoContainer;
     private SurfaceViewRenderer videoRenderer;
@@ -44,6 +67,8 @@ public class MainActivity extends Activity {
 
     private float touchStartX;
     private float touchStartY;
+    private float lastMoveX;
+    private float lastMoveY;
     private boolean touchStarted = false;
 
     private FirebaseAuth auth;
@@ -72,8 +97,7 @@ public class MainActivity extends Activity {
         remoteVideoHeight = frame.getRotatedHeight();
     };
 
-    private final List<IceCandidate> pendingCandidates =
-            new ArrayList<>();
+    private final List<IceCandidate> pendingCandidates = new ArrayList<>();
 
     private boolean connectionStarted = false;
     private boolean offerProcessing = false;
@@ -126,11 +150,23 @@ public class MainActivity extends Activity {
     }
 
     private void buildInterface() {
+        rootContainer = new FrameLayout(this);
+        rootContainer.setBackgroundColor(Color.BLACK);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(16, 16, 16, 16);
-        root.setBackgroundColor(Color.rgb(12, 14, 20));
+        videoContainer = new FrameLayout(this);
+        videoContainer.setBackgroundColor(Color.BLACK);
+        rootContainer.addView(
+                videoContainer,
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                )
+        );
+
+        controlsPanel = new LinearLayout(this);
+        controlsPanel.setOrientation(LinearLayout.VERTICAL);
+        controlsPanel.setPadding(24, 32, 24, 24);
+        controlsPanel.setBackgroundColor(Color.argb(235, 12, 14, 20));
 
         TextView heading = new TextView(this);
         heading.setText("LiveApp");
@@ -162,33 +198,66 @@ public class MainActivity extends Activity {
         statusText.setGravity(Gravity.CENTER);
         statusText.setPadding(0, 10, 0, 10);
 
-        videoContainer = new FrameLayout(this);
-        videoContainer.setBackgroundColor(Color.BLACK);
+        controlsPanel.addView(heading);
+        controlsPanel.addView(pairingInput);
+        controlsPanel.addView(connectButton);
+        controlsPanel.addView(disconnectButton);
+        controlsPanel.addView(statusText);
 
-        LinearLayout.LayoutParams videoParams =
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        0,
-                        1
-                );
+        rootContainer.addView(
+                controlsPanel,
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP
+                )
+        );
 
-        videoParams.setMargins(0, 8, 0, 8);
+        exitFullscreenButton = new Button(this);
+        exitFullscreenButton.setText("Exit");
+        exitFullscreenButton.setTextColor(Color.WHITE);
+        exitFullscreenButton.setBackgroundColor(Color.argb(170, 20, 20, 26));
+        exitFullscreenButton.setVisibility(View.GONE);
 
-        root.addView(heading);
-        root.addView(pairingInput);
-        root.addView(connectButton);
-        root.addView(disconnectButton);
-        root.addView(statusText);
-        root.addView(videoContainer, videoParams);
+        FrameLayout.LayoutParams exitParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END
+        );
+        exitParams.setMargins(20, 48, 20, 20);
+        rootContainer.addView(exitFullscreenButton, exitParams);
 
-        setContentView(root);
+        setContentView(rootContainer);
 
         connectButton.setOnClickListener(v -> connect());
         disconnectButton.setOnClickListener(v -> disconnect());
+        exitFullscreenButton.setOnClickListener(v -> disconnect());
+    }
+
+    private void setFullscreenMode(boolean enabled) {
+        runOnUiThread(() -> {
+            controlsPanel.setVisibility(enabled ? View.GONE : View.VISIBLE);
+            exitFullscreenButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
+
+            View decorView = getWindow().getDecorView();
+            if (enabled) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                decorView.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                );
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            }
+        });
     }
 
     private void initializeWebRTC() {
-
         PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions
                         .builder(getApplicationContext())
@@ -216,9 +285,7 @@ public class MainActivity extends Activity {
         videoRenderer.init(eglBase.getEglBaseContext(), null);
         videoRenderer.setEnableHardwareScaler(true);
         videoRenderer.setMirror(false);
-        videoRenderer.setScalingType(
-                RendererCommon.ScalingType.SCALE_ASPECT_FIT
-        );
+        videoRenderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL);
 
         videoContainer.addView(
                 videoRenderer,
@@ -240,64 +307,48 @@ public class MainActivity extends Activity {
         );
 
         touchOverlay.setOnTouchListener((view, event) -> {
-
             switch (event.getActionMasked()) {
-
                 case MotionEvent.ACTION_DOWN: {
-
                     touchStarted = false;
-
                     if (!videoReady || !iceConnected) return true;
 
-                    float[] point =
-                            mapToVideo(event.getX(), event.getY());
-
+                    float[] point = mapToVideo(event.getX(), event.getY());
                     if (point == null) return true;
 
                     touchStartX = point[0];
                     touchStartY = point[1];
+                    lastMoveX = point[0];
+                    lastMoveY = point[1];
                     touchStarted = true;
-
                     return true;
                 }
 
-                case MotionEvent.ACTION_MOVE:
+                case MotionEvent.ACTION_MOVE: {
+                    if (!touchStarted || !videoReady || !iceConnected) return true;
+                    float[] point = mapToVideo(event.getX(), event.getY());
+                    if (point != null) {
+                        lastMoveX = point[0];
+                        lastMoveY = point[1];
+                    }
                     return true;
+                }
 
                 case MotionEvent.ACTION_UP: {
-
                     if (!touchStarted) return true;
-
                     touchStarted = false;
-
                     if (!videoReady || !iceConnected) return true;
 
-                    float[] point =
-                            mapToVideo(event.getX(), event.getY());
+                    float[] point = mapToVideo(event.getX(), event.getY());
+                    float endX = point != null ? point[0] : lastMoveX;
+                    float endY = point != null ? point[1] : lastMoveY;
 
-                    if (point == null) return true;
+                    float distanceX = Math.abs(endX - touchStartX);
+                    float distanceY = Math.abs(endY - touchStartY);
 
-                    float endX = point[0];
-                    float endY = point[1];
+                    String type = (distanceX > 0.015f || distanceY > 0.015f)
+                            ? "SWIPE" : "TAP";
 
-                    float distanceX =
-                            Math.abs(endX - touchStartX);
-
-                    float distanceY =
-                            Math.abs(endY - touchStartY);
-
-                    String type =
-                            (distanceX > 0.015f || distanceY > 0.015f)
-                                    ? "SWIPE" : "TAP";
-
-                    sendTouchCommand(
-                            type,
-                            touchStartX,
-                            touchStartY,
-                            endX,
-                            endY
-                    );
-
+                    sendTouchCommand(type, touchStartX, touchStartY, endX, endY);
                     return true;
                 }
 
@@ -314,46 +365,13 @@ public class MainActivity extends Activity {
     }
 
     private float[] mapToVideo(float x, float y) {
-
         int viewWidth = videoContainer.getWidth();
         int viewHeight = videoContainer.getHeight();
+        if (viewWidth <= 0 || viewHeight <= 0) return null;
 
-        int frameWidth = remoteVideoWidth;
-        int frameHeight = remoteVideoHeight;
-
-        if (viewWidth <= 0 || viewHeight <= 0
-                || frameWidth <= 0 || frameHeight <= 0) {
-            return null;
-        }
-
-        float videoAspect = (float) frameWidth / frameHeight;
-        float viewAspect = (float) viewWidth / viewHeight;
-
-        float displayedWidth;
-        float displayedHeight;
-        float offsetX;
-        float offsetY;
-
-        if (videoAspect > viewAspect) {
-            displayedWidth = viewWidth;
-            displayedHeight = viewWidth / videoAspect;
-            offsetX = 0;
-            offsetY = (viewHeight - displayedHeight) / 2f;
-        } else {
-            displayedHeight = viewHeight;
-            displayedWidth = viewHeight * videoAspect;
-            offsetX = (viewWidth - displayedWidth) / 2f;
-            offsetY = 0;
-        }
-
-        if (x < offsetX || x > offsetX + displayedWidth
-                || y < offsetY || y > offsetY + displayedHeight) {
-            return null;
-        }
-
-        return new float[] {
-                clamp((x - offsetX) / displayedWidth),
-                clamp((y - offsetY) / displayedHeight)
+        return new float[]{
+                clamp(x / viewWidth),
+                clamp(y / viewHeight)
         };
     }
 
@@ -361,13 +379,7 @@ public class MainActivity extends Activity {
         return Math.max(0f, Math.min(1f, value));
     }
 
-    private void sendTouchCommand(
-            String type,
-            float x,
-            float y,
-            float x2,
-            float y2) {
-
+    private void sendTouchCommand(String type, float x, float y, float x2, float y2) {
         if (!connectionStarted || !videoReady || !iceConnected
                 || disconnecting || roomRef == null
                 || peerConnection == null || remoteVideoTrack == null
@@ -376,7 +388,6 @@ public class MainActivity extends Activity {
         }
 
         HashMap<String, Object> command = new HashMap<>();
-
         command.put("type", type);
         command.put("x", x);
         command.put("y", y);
@@ -389,46 +400,53 @@ public class MainActivity extends Activity {
         roomRef.child("controlCommands")
                 .push()
                 .setValue(command)
-                .addOnFailureListener(error ->
-                        Log.e(TAG, "Touch command failed", error));
+                .addOnFailureListener(error -> Log.e(TAG, "Touch command failed", error));
     }
 
     private void connect() {
-
         if (activeUid == null) {
             setStatus("Connecting to Firebase...");
             return;
         }
 
-        if (connectionStarted || roomRef != null) {
-            setStatus("Disconnect before starting another session.");
-            return;
-        }
-
         roomId = pairingInput.getText().toString().trim();
-
         if (roomId.isEmpty()) {
             setStatus("Enter a pairing ID first.");
             return;
         }
 
+        if (connectionStarted || roomRef != null) {
+            cleanupConnection();
+            resetSessionState();
+        }
+
         disconnecting = false;
         connectButton.setEnabled(false);
         disconnectButton.setEnabled(true);
-
-        setStatus("Requesting Sharer approval...");
+        setStatus("Auto-connecting to Sharer...");
 
         roomRef = database.child("rooms").child(roomId);
 
         database.child("joinRequests")
                 .child(roomId)
                 .child(activeUid)
-                .setValue(new RequestData(
-                        System.currentTimeMillis(),
-                        "pending"
-                ))
+                .setValue(new RequestData(System.currentTimeMillis(), "auto"))
                 .addOnSuccessListener(unused -> {
-                    if (!disconnecting) listenForApproval();
+                    if (disconnecting) return;
+
+                    HashMap<String, Object> metaPatch = new HashMap<>();
+                    metaPatch.put("controllerUid", activeUid);
+                    metaPatch.put("status", "approved");
+
+                    roomRef.child("meta")
+                            .updateChildren(metaPatch)
+                            .addOnSuccessListener(v -> {
+                                if (!disconnecting) listenForApproval();
+                            })
+                            .addOnFailureListener(error -> {
+                                Log.w(TAG, "Meta auto-approve blocked by rules, listening instead", error);
+                                if (!disconnecting) listenForApproval();
+                            });
                 })
                 .addOnFailureListener(error -> {
                     Log.e(TAG, "Join request failed", error);
@@ -438,14 +456,11 @@ public class MainActivity extends Activity {
     }
 
     private void listenForApproval() {
-
         if (roomRef == null) return;
 
         metaListener = new ValueEventListener() {
-
             @Override
             public void onDataChange(DataSnapshot snapshot) {
-
                 if (disconnecting || roomRef == null) return;
 
                 if (!snapshot.exists()) {
@@ -454,51 +469,29 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                String controllerUid =
-                        snapshot.child("controllerUid").getValue(String.class);
+                String sessionId = snapshot.child("sessionId").getValue(String.class);
+                if (sessionId == null || sessionId.trim().isEmpty()) {
+                    sessionId = roomId;
+                }
 
-                String status =
-                        snapshot.child("status").getValue(String.class);
+                String controllerUid = snapshot.child("controllerUid").getValue(String.class);
+                String status = snapshot.child("status").getValue(String.class);
 
-                String sessionId =
-                        snapshot.child("sessionId").getValue(String.class);
-
-                if (activeUid.equals(controllerUid)
-                        && "approved".equals(status)) {
-
-                    if (sessionId == null || sessionId.trim().isEmpty()) {
-                        setStatus("Approved. Waiting for Sharer session...");
-                        return;
-                    }
-
+                if (activeUid.equals(controllerUid) && "approved".equals(status)) {
                     if (!connectionStarted) {
-
                         activeSessionId = sessionId;
                         connectionStarted = true;
-
-                        setStatus("Approved. Connecting...");
+                        setStatus("Connected. Starting stream...");
                         startPeerConnection();
-
                     } else if (!sessionId.equals(activeSessionId)) {
-
-                        Log.i(TAG, "New Sharer session detected.");
-
-                        setStatus("Sharer restarted. Reconnecting...");
-
                         cleanupPeerConnection();
-
                         activeSessionId = sessionId;
                         connectionStarted = true;
-
                         startPeerConnection();
                     }
-
                 } else if ("waiting".equals(status)) {
-
-                    setStatus("Waiting for Sharer approval...");
-
+                    setStatus("Waiting for Sharer...");
                 } else if ("rejected".equals(status)) {
-
                     setStatus("Connection request rejected.");
                     resetSession();
                 }
@@ -516,7 +509,6 @@ public class MainActivity extends Activity {
     }
 
     private void startPeerConnection() {
-
         if (factory == null || disconnecting || activeSessionId == null) {
             setStatus("Video system or session is unavailable.");
             return;
@@ -533,12 +525,7 @@ public class MainActivity extends Activity {
         iceConnected = false;
 
         List<PeerConnection.IceServer> servers = new ArrayList<>();
-
-        servers.add(
-                PeerConnection.IceServer.builder(
-                        "stun:stun.relay.metered.ca:80"
-                ).createIceServer()
-        );
+        servers.add(PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80").createIceServer());
 
         String turnUsername = BuildConfig.METERED_TURN_USERNAME;
         String turnPassword = BuildConfig.METERED_TURN_CREDENTIAL;
@@ -566,86 +553,54 @@ public class MainActivity extends Activity {
             );
         }
 
-        PeerConnection.RTCConfiguration config =
-                new PeerConnection.RTCConfiguration(servers);
+        PeerConnection.RTCConfiguration config = new PeerConnection.RTCConfiguration(servers);
 
         peerConnection = factory.createPeerConnection(
                 config,
                 new PeerConnection.Observer() {
+                    @Override
+                    public void onSignalingChange(PeerConnection.SignalingState state) {}
 
                     @Override
-                    public void onSignalingChange(
-                            PeerConnection.SignalingState state) {
-                        Log.d(TAG, "Signaling: " + state);
-                    }
-
-                    @Override
-                    public void onIceConnectionChange(
-                            PeerConnection.IceConnectionState state) {
-
-                        Log.d(TAG, "ICE connection: " + state);
-
+                    public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
                         runOnUiThread(() -> {
-
                             if (disconnecting) return;
 
-                            iceConnected =
-                                    state == PeerConnection.IceConnectionState.CONNECTED
+                            iceConnected = state == PeerConnection.IceConnectionState.CONNECTED
                                     || state == PeerConnection.IceConnectionState.COMPLETED;
 
                             if (iceConnected) {
-
                                 handler.removeCallbacks(disconnectStatusRunnable);
-
+                                if (videoReady) {
+                                    setFullscreenMode(true);
+                                }
                                 setStatus(videoReady
                                         ? "Connected. Receiving Sharer's screen."
                                         : "Connected. Waiting for screen video...");
-
-                            } else if (state ==
-                                    PeerConnection.IceConnectionState.DISCONNECTED) {
-
+                            } else if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
                                 setStatus("Connection interrupted. Waiting for recovery...");
-
                                 handler.removeCallbacks(disconnectStatusRunnable);
-                                handler.postDelayed(
-                                        disconnectStatusRunnable,
-                                        DISCONNECT_GRACE_MS
-                                );
-
-                            } else if (state ==
-                                    PeerConnection.IceConnectionState.FAILED) {
-
+                                handler.postDelayed(disconnectStatusRunnable, DISCONNECT_GRACE_MS);
+                            } else if (state == PeerConnection.IceConnectionState.FAILED) {
+                                setFullscreenMode(false);
                                 setStatus("Connection failed. Waiting for Sharer to restart...");
-
                                 handler.removeCallbacks(disconnectStatusRunnable);
-
-                            } else if (state ==
-                                    PeerConnection.IceConnectionState.CLOSED) {
-
+                            } else if (state == PeerConnection.IceConnectionState.CLOSED) {
+                                setFullscreenMode(false);
                                 setStatus("Connection closed.");
-
-                            } else {
-
-                                setStatus("Connection: " + state);
                             }
                         });
                     }
 
                     @Override
-                    public void onIceConnectionReceivingChange(boolean receiving) {
-                    }
+                    public void onIceConnectionReceivingChange(boolean receiving) {}
 
                     @Override
-                    public void onIceGatheringChange(
-                            PeerConnection.IceGatheringState state) {
-                        Log.d(TAG, "ICE gathering: " + state);
-                    }
+                    public void onIceGatheringChange(PeerConnection.IceGatheringState state) {}
 
                     @Override
                     public void onIceCandidate(IceCandidate candidate) {
-
-                        if (disconnecting || roomRef == null
-                                || activeSessionId == null) return;
+                        if (disconnecting || roomRef == null || activeSessionId == null) return;
 
                         CandidateData data = new CandidateData(
                                 candidate.sdpMid,
@@ -658,47 +613,31 @@ public class MainActivity extends Activity {
                                 .push()
                                 .setValue(data)
                                 .addOnFailureListener(error ->
-                                        Log.e(TAG,
-                                                "Could not publish ICE candidate",
-                                                error));
+                                        Log.e(TAG, "Could not publish ICE candidate", error));
                     }
 
                     @Override
-                    public void onIceCandidatesRemoved(IceCandidate[] candidates) {
-                    }
+                    public void onIceCandidatesRemoved(IceCandidate[] candidates) {}
 
                     @Override
-                    public void onAddStream(MediaStream stream) {
-                    }
+                    public void onAddStream(MediaStream stream) {}
 
                     @Override
-                    public void onRemoveStream(MediaStream stream) {
-                    }
+                    public void onRemoveStream(MediaStream stream) {}
 
                     @Override
-                    public void onDataChannel(DataChannel channel) {
-                    }
+                    public void onDataChannel(DataChannel channel) {}
 
                     @Override
-                    public void onRenegotiationNeeded() {
-                    }
+                    public void onRenegotiationNeeded() {}
 
                     @Override
-                    public void onAddTrack(
-                            RtpReceiver receiver,
-                            MediaStream[] streams) {
-
+                    public void onAddTrack(RtpReceiver receiver, MediaStream[] streams) {
                         MediaStreamTrack track = receiver.track();
-
                         if (track instanceof VideoTrack) {
-
                             VideoTrack receivedTrack = (VideoTrack) track;
-
                             runOnUiThread(() -> {
-
-                                if (disconnecting || peerConnection == null) {
-                                    return;
-                                }
+                                if (disconnecting || peerConnection == null) return;
 
                                 if (remoteVideoTrack != null) {
                                     remoteVideoTrack.removeSink(videoRenderer);
@@ -713,10 +652,8 @@ public class MainActivity extends Activity {
                                 remoteVideoTrack.addSink(sizeObserver);
 
                                 videoReady = true;
-
-                                setStatus(iceConnected
-                                        ? "Connected. Receiving Sharer's screen."
-                                        : "Screen video received. Establishing connection...");
+                                setFullscreenMode(true);
+                                setStatus("Connected. Receiving Sharer's screen.");
                             });
                         }
                     }
@@ -725,7 +662,6 @@ public class MainActivity extends Activity {
 
         if (peerConnection == null) {
             setStatus("Could not create WebRTC connection.");
-            Log.e(TAG, "PeerConnection creation returned null.");
             return;
         }
 
@@ -734,14 +670,11 @@ public class MainActivity extends Activity {
     }
 
     private void listenForOffer() {
-
         if (roomRef == null || peerConnection == null) return;
 
         offerListener = new ValueEventListener() {
-
             @Override
             public void onDataChange(DataSnapshot snapshot) {
-
                 if (!snapshot.exists()
                         || peerConnection == null
                         || disconnecting
@@ -750,60 +683,38 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                String offerSession =
-                        snapshot.child("sessionId").getValue(String.class);
-
-                if (!activeSessionId.equals(offerSession)) {
-                    Log.d(TAG, "Ignored offer from another session.");
+                String offerSession = snapshot.child("sessionId").getValue(String.class);
+                if (offerSession != null && !activeSessionId.equals(offerSession)) {
                     return;
                 }
 
                 String sdp = snapshot.child("sdp").getValue(String.class);
-
                 if (sdp == null) return;
 
                 offerProcessing = true;
-
                 PeerConnection pc = peerConnection;
+                SessionDescription offer = new SessionDescription(SessionDescription.Type.OFFER, sdp);
 
-                SessionDescription offer =
-                        new SessionDescription(
-                                SessionDescription.Type.OFFER,
-                                sdp
-                        );
+                pc.setRemoteDescription(new SimpleSdpObserver() {
+                    @Override
+                    public void onSetSuccess() {
+                        if (disconnecting || peerConnection != pc) return;
+                        remoteDescriptionSet = true;
+                        flushCandidates();
+                        createAnswer();
+                    }
 
-                pc.setRemoteDescription(
-                        new SimpleSdpObserver() {
-
-                            @Override
-                            public void onSetSuccess() {
-
-                                if (disconnecting || peerConnection != pc) return;
-
-                                remoteDescriptionSet = true;
-                                flushCandidates();
-                                createAnswer();
-                            }
-
-                            @Override
-                            public void onSetFailure(String error) {
-
-                                Log.e(TAG, "Remote offer failed",
-                                        new Exception(error));
-
-                                offerProcessing = false;
-                                runOnUiThread(() ->
-                                        setStatus("Offer error: " + error));
-                            }
-                        },
-                        offer
-                );
+                    @Override
+                    public void onSetFailure(String error) {
+                        offerProcessing = false;
+                        runOnUiThread(() -> setStatus("Offer error: " + error));
+                    }
+                }, offer);
             }
 
             @Override
             public void onCancelled(DatabaseError error) {
                 setStatus("Offer listener failed.");
-                Log.e(TAG, "Offer listener", error.toException());
             }
         };
 
@@ -811,100 +722,60 @@ public class MainActivity extends Activity {
     }
 
     private void createAnswer() {
-
         PeerConnection pc = peerConnection;
-
         if (pc == null || disconnecting || answerCreated) return;
 
         answerCreated = true;
+        pc.createAnswer(new SimpleSdpObserver() {
+            @Override
+            public void onCreateSuccess(SessionDescription answer) {
+                if (disconnecting || peerConnection != pc) return;
 
-        pc.createAnswer(
-                new SimpleSdpObserver() {
-
+                pc.setLocalDescription(new SimpleSdpObserver() {
                     @Override
-                    public void onCreateSuccess(SessionDescription answer) {
+                    public void onSetSuccess() {
+                        if (disconnecting || peerConnection != pc || roomRef == null) return;
 
-                        if (disconnecting || peerConnection != pc) return;
-
-                        pc.setLocalDescription(
-                                new SimpleSdpObserver() {
-
-                                    @Override
-                                    public void onSetSuccess() {
-
-                                        if (disconnecting
-                                                || peerConnection != pc
-                                                || roomRef == null) {
-                                            return;
-                                        }
-
-                                        DescriptionData data =
-                                                new DescriptionData(
-                                                        "answer",
-                                                        answer.description,
-                                                        activeSessionId
-                                                );
-
-                                        roomRef.child("answer")
-                                                .setValue(data)
-                                                .addOnSuccessListener(unused ->
-                                                        setStatus("Answer sent. Connecting..."))
-                                                .addOnFailureListener(error ->
-                                                        setStatus("Answer failed: " +
-                                                                error.getMessage()));
-                                    }
-
-                                    @Override
-                                    public void onSetFailure(String error) {
-                                        setStatus("Local answer error: " + error);
-                                    }
-                                },
-                                answer
-                        );
+                        DescriptionData data = new DescriptionData("answer", answer.description, activeSessionId);
+                        roomRef.child("answer")
+                                .setValue(data)
+                                .addOnSuccessListener(unused -> setStatus("Answer sent. Connecting..."))
+                                .addOnFailureListener(error -> setStatus("Answer failed: " + error.getMessage()));
                     }
 
                     @Override
-                    public void onCreateFailure(String error) {
-                        answerCreated = false;
-                        setStatus("Could not create answer: " + error);
-                        Log.e(TAG, "Answer creation failed: " + error);
+                    public void onSetFailure(String error) {
+                        setStatus("Local answer error: " + error);
                     }
-                },
-                new MediaConstraints()
-        );
+                }, answer);
+            }
+
+            @Override
+            public void onCreateFailure(String error) {
+                answerCreated = false;
+                setStatus("Could not create answer: " + error);
+            }
+        }, new MediaConstraints());
     }
 
     private void listenForOwnerCandidates() {
-
         if (roomRef == null) return;
 
         candidateListener = new ChildEventListener() {
-
             @Override
-            public void onChildAdded(
-                    DataSnapshot snapshot,
-                    String previousChildName) {
-
+            public void onChildAdded(DataSnapshot snapshot, String previousChildName) {
                 if (disconnecting || peerConnection == null) return;
 
-                String candidateSession =
-                        snapshot.child("sessionId").getValue(String.class);
-
-                if (!activeSessionId.equals(candidateSession)) return;
+                String candidateSession = snapshot.child("sessionId").getValue(String.class);
+                if (candidateSession != null && !activeSessionId.equals(candidateSession)) return;
 
                 String mid = snapshot.child("mid").getValue(String.class);
-                String candidate =
-                        snapshot.child("candidate").getValue(String.class);
-
+                String candidate = snapshot.child("candidate").getValue(String.class);
                 Number line = readNumber(snapshot.child("line"));
-
                 if (mid == null || line == null || candidate == null) return;
 
-                IceCandidate iceCandidate =
-                        new IceCandidate(mid, line.intValue(), candidate);
-
+                IceCandidate iceCandidate = new IceCandidate(mid, line.intValue(), candidate);
                 synchronized (pendingCandidates) {
-
                     if (!remoteDescriptionSet) {
                         pendingCandidates.add(iceCandidate);
                         return;
@@ -912,89 +783,57 @@ public class MainActivity extends Activity {
                 }
 
                 PeerConnection pc = peerConnection;
-
-                if (pc != null && !pc.addIceCandidate(iceCandidate)) {
-                    Log.w(TAG, "Could not add owner ICE candidate");
-                }
+                if (pc != null) pc.addIceCandidate(iceCandidate);
             }
 
             @Override
-            public void onChildChanged(
-                    DataSnapshot snapshot,
-                    String previousChildName) {
-            }
+            public void onChildChanged(DataSnapshot snapshot, String previousChildName) {}
 
             @Override
-            public void onChildRemoved(DataSnapshot snapshot) {
-            }
+            public void onChildRemoved(DataSnapshot snapshot) {}
 
             @Override
-            public void onChildMoved(
-                    DataSnapshot snapshot,
-                    String previousChildName) {
-            }
+            public void onChildMoved(DataSnapshot snapshot, String previousChildName) {}
 
             @Override
             public void onCancelled(DatabaseError error) {
                 setStatus("ICE listener failed.");
-                Log.e(TAG, "ICE listener", error.toException());
             }
         };
 
-        roomRef.child("ownerCandidates")
-                .addChildEventListener(candidateListener);
+        roomRef.child("ownerCandidates").addChildEventListener(candidateListener);
     }
 
     private Number readNumber(DataSnapshot snapshot) {
-
         Object value = snapshot.getValue();
-
-        if (value instanceof Number) {
-            return (Number) value;
-        }
-
-        return null;
+        return value instanceof Number ? (Number) value : null;
     }
 
     private void flushCandidates() {
-
         PeerConnection pc = peerConnection;
-
         if (pc == null || disconnecting) return;
 
         List<IceCandidate> candidates;
-
         synchronized (pendingCandidates) {
             candidates = new ArrayList<>(pendingCandidates);
             pendingCandidates.clear();
         }
-
-        int applied = 0;
-
         for (IceCandidate candidate : candidates) {
-            if (pc.addIceCandidate(candidate)) applied++;
+            pc.addIceCandidate(candidate);
         }
-
-        Log.d(TAG, "Applied queued candidates: "
-                + applied + "/" + candidates.size());
     }
 
     private void cleanupPeerConnection() {
-
         handler.removeCallbacks(disconnectStatusRunnable);
 
         DatabaseReference currentRoom = roomRef;
-
         if (currentRoom != null) {
-
             if (offerListener != null) {
                 currentRoom.child("offer").removeEventListener(offerListener);
                 offerListener = null;
             }
-
             if (candidateListener != null) {
-                currentRoom.child("ownerCandidates")
-                        .removeEventListener(candidateListener);
+                currentRoom.child("ownerCandidates").removeEventListener(candidateListener);
                 candidateListener = null;
             }
         }
@@ -1036,41 +875,16 @@ public class MainActivity extends Activity {
     }
 
     private void cleanupConnection() {
-
         if (roomRef != null && metaListener != null) {
             roomRef.child("meta").removeEventListener(metaListener);
             metaListener = null;
         }
-
         cleanupPeerConnection();
     }
 
     private void disconnect() {
-
         disconnecting = true;
-
-        cleanupConnection();
-
-        if (roomId != null && activeUid != null) {
-            database.child("joinRequests")
-                    .child(roomId)
-                    .child(activeUid)
-                    .removeValue()
-                    .addOnFailureListener(error ->
-                            Log.e(TAG, "Could not remove join request", error));
-        }
-
-        resetSessionState();
-
-        setStatus("Disconnected");
-        connectButton.setEnabled(activeUid != null);
-        disconnectButton.setEnabled(false);
-    }
-
-    private void resetSession() {
-
-        disconnecting = true;
-
+        setFullscreenMode(false);
         cleanupConnection();
 
         if (roomId != null && activeUid != null) {
@@ -1081,13 +895,29 @@ public class MainActivity extends Activity {
         }
 
         resetSessionState();
+        setStatus("Disconnected");
+        connectButton.setEnabled(activeUid != null);
+        disconnectButton.setEnabled(false);
+    }
 
+    private void resetSession() {
+        disconnecting = true;
+        setFullscreenMode(false);
+        cleanupConnection();
+
+        if (roomId != null && activeUid != null) {
+            database.child("joinRequests")
+                    .child(roomId)
+                    .child(activeUid)
+                    .removeValue();
+        }
+
+        resetSessionState();
         connectButton.setEnabled(activeUid != null);
         disconnectButton.setEnabled(false);
     }
 
     private void resetSessionState() {
-
         roomId = null;
         roomRef = null;
         activeSessionId = null;
@@ -1100,12 +930,10 @@ public class MainActivity extends Activity {
         videoReady = false;
         iceConnected = false;
         touchStarted = false;
-
         disconnecting = false;
     }
 
     private void setStatus(String message) {
-
         runOnUiThread(() -> {
             if (statusText != null) {
                 statusText.setText(message);
@@ -1115,7 +943,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-
         disconnecting = true;
         cleanupConnection();
 
@@ -1123,22 +950,18 @@ public class MainActivity extends Activity {
             videoRenderer.release();
             rendererInitialized = false;
         }
-
         if (factory != null) {
             factory.dispose();
             factory = null;
         }
-
         if (eglBase != null) {
             eglBase.release();
             eglBase = null;
         }
-
         super.onDestroy();
     }
 
     public static class RequestData {
-
         public long createdAt;
         public String status;
 
@@ -1151,7 +974,6 @@ public class MainActivity extends Activity {
     }
 
     public static class CandidateData {
-
         public String mid;
         public int line;
         public String candidate;
@@ -1159,12 +981,7 @@ public class MainActivity extends Activity {
 
         public CandidateData() {}
 
-        public CandidateData(
-                String mid,
-                int line,
-                String candidate,
-                String sessionId) {
-
+        public CandidateData(String mid, int line, String candidate, String sessionId) {
             this.mid = mid;
             this.line = line;
             this.candidate = candidate;
@@ -1173,18 +990,13 @@ public class MainActivity extends Activity {
     }
 
     public static class DescriptionData {
-
         public String type;
         public String sdp;
         public String sessionId;
 
         public DescriptionData() {}
 
-        public DescriptionData(
-                String type,
-                String sdp,
-                String sessionId) {
-
+        public DescriptionData(String type, String sdp, String sessionId) {
             this.type = type;
             this.sdp = sdp;
             this.sessionId = sessionId;
@@ -1192,14 +1004,11 @@ public class MainActivity extends Activity {
     }
 
     private static class SimpleSdpObserver implements SdpObserver {
+        @Override
+        public void onCreateSuccess(SessionDescription description) {}
 
         @Override
-        public void onCreateSuccess(SessionDescription description) {
-        }
-
-        @Override
-        public void onSetSuccess() {
-        }
+        public void onSetSuccess() {}
 
         @Override
         public void onCreateFailure(String error) {
