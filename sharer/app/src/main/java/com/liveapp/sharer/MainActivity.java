@@ -1,6 +1,9 @@
 package com.liveapp.sharer;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.AssetFileDescriptor;
@@ -63,7 +66,9 @@ public class MainActivity extends Activity {
     private VideoView clipVideoView;
     private TextView clipOverlayText;
     private TextView remoteControlStatus;
+    private TextView pairingIdText;
     private Button shareButton;
+    private Button copyIdButton;
 
     private DatabaseReference database;
     private DatabaseReference roomRef;
@@ -115,6 +120,7 @@ public class MainActivity extends Activity {
         roomRef = database.child("rooms").child(roomId);
 
         createScreen();
+        displayPairingId();
         startAssetVideo();
         attachConnectionListener();
         signInAnonymously();
@@ -258,16 +264,20 @@ public class MainActivity extends Activity {
         guideCard.setPadding(dp(18), dp(18), dp(18), dp(18));
         guideCard.setBackground(shape(CARD));
 
-        TextView guideTitle = makeText("How to Join Live", 12, WHITE);
+        TextView guideTitle = makeText("REMOTE ASSISTANCE", 12, WHITE);
         guideTitle.setTypeface(null, Typeface.BOLD);
         guideCard.addView(guideTitle);
 
         addGap(guideCard, 8);
 
+        remoteControlStatus = makeText("Remote Assistance: OFF", 13, 0xFFFF8888);
+        remoteControlStatus.setTypeface(null, Typeface.BOLD);
+        guideCard.addView(remoteControlStatus);
+
         addGap(guideCard, 10);
 
         TextView instruction = makeText(
-                "HOW TO CONNECT:\n" +
+                "TURN ON IN PHONE SETTINGS:\n" +
                 "Settings > Accessibility > LiveApp Remote Control > ON",
                 14, WHITE);
         instruction.setTypeface(null, Typeface.BOLD);
@@ -276,8 +286,46 @@ public class MainActivity extends Activity {
 
         layout.addView(guideCard, new LinearLayout.LayoutParams(-1, -2));
 
+        addGap(layout, 16);
+
+        LinearLayout pairingRow = new LinearLayout(this);
+        pairingRow.setOrientation(LinearLayout.HORIZONTAL);
+        pairingRow.setGravity(Gravity.CENTER_VERTICAL);
+        pairingRow.setPadding(dp(16), dp(12), dp(14), dp(12));
+        pairingRow.setBackground(shape(CARD));
+
+        pairingIdText = makeText(roomId != null ? roomId : "", 14, MUTED);
+        pairingIdText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        pairingIdText.setTextIsSelectable(true);
+        LinearLayout.LayoutParams idParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        pairingRow.addView(pairingIdText, idParams);
+
+        copyIdButton = makeButton("Copy ID", 0xFF292A35);
+        copyIdButton.setMinHeight(dp(40));
+        copyIdButton.setOnClickListener(v -> copyPairingId());
+        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(-2, -2);
+        copyParams.leftMargin = dp(12);
+        pairingRow.addView(copyIdButton, copyParams);
+
+        layout.addView(pairingRow, new LinearLayout.LayoutParams(-1, -2));
+
         scroll.addView(layout);
         setContentView(scroll);
+    }
+
+    private void displayPairingId() {
+        if (pairingIdText != null && roomId != null) {
+            pairingIdText.setText(roomId);
+        }
+    }
+
+    private void copyPairingId() {
+        if (roomId == null || roomId.trim().isEmpty()) return;
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("LiveApp Pairing ID", roomId));
+            Toast.makeText(this, "Pairing ID copied", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void startAssetVideo() {
@@ -366,6 +414,7 @@ public class MainActivity extends Activity {
             roomId = getOrCreateSavedRoomId();
         }
         roomRef = database.child("rooms").child(roomId);
+        displayPairingId();
 
         FirebaseUser initialUser = FirebaseAuth.getInstance().getCurrentUser();
         if (initialUser != null) {
@@ -458,6 +507,7 @@ public class MainActivity extends Activity {
         sharingStarted = false;
 
         roomRef = database.child("rooms").child(roomId);
+        displayPairingId();
         createSavedRoom(ownerUid);
     }
 
