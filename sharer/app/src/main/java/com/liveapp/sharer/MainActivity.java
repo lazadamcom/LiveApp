@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private DatabaseReference database;
     private DatabaseReference roomRef;
     private ChildEventListener requestListener;
+    private String listeningRoomId;
 
     private String roomId;
     private String approvedControllerUid;
@@ -315,7 +316,9 @@ public class MainActivity extends Activity {
                     String ownerUid =
                             snapshot.child("ownerUid").getValue(String.class);
 
-                    if (ownerUid != null && !user.getUid().equals(ownerUid)) {
+                    if (ownerUid != null
+                            && !ownerUid.trim().isEmpty()
+                            && !user.getUid().equals(ownerUid)) {
                         createFreshPairingId(user.getUid());
                         return;
                     }
@@ -464,8 +467,11 @@ public class MainActivity extends Activity {
 
     private void listenForRequests() {
 
-        if (requestListener != null || roomId == null) return;
+        if (roomId == null) return;
+        if (requestListener != null && roomId.equals(listeningRoomId)) return;
+        removeRequestListener();
 
+        listeningRoomId = roomId;
         DatabaseReference requests =
                 database.child("joinRequests").child(roomId);
 
@@ -637,11 +643,12 @@ public class MainActivity extends Activity {
 
     private void removeRequestListener() {
 
-        if (requestListener != null && roomId != null) {
+        if (requestListener != null && listeningRoomId != null) {
             database.child("joinRequests")
-                    .child(roomId)
+                    .child(listeningRoomId)
                     .removeEventListener(requestListener);
             requestListener = null;
+            listeningRoomId = null;
         }
     }
 
