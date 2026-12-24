@@ -1,14 +1,11 @@
-
 package com.liveapp.sharer;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
@@ -64,7 +61,6 @@ public class MainActivity extends Activity {
     private String approvedControllerUid;
 
     private boolean waitingForApproval = false;
-    private boolean approvalDialogOpen = false;
     private boolean sharingStarted = false;
     private boolean screenPermissionPending = false;
 
@@ -225,20 +221,16 @@ public class MainActivity extends Activity {
 
         remoteControlStatus = makeText(
                 "Remote Assistance: OFF", 13, 0xFFFF8888);
+        remoteControlStatus.setTypeface(null, Typeface.BOLD);
         assistanceCard.addView(remoteControlStatus);
 
-        addGap(assistanceCard, 12);
+        addGap(assistanceCard, 10);
 
         TextView instruction = makeText(
-                "To enable remote assistance:\n\n" +
-                "1. Open your phone Settings.\n" +
-                "2. Go to Accessibility.\n" +
-                "3. Find LiveApp Remote Control.\n" +
-                "4. Turn it ON and allow the permission.\n\n" +
-                "You can turn it OFF again anytime in Settings.",
-                13, MUTED);
-
-        instruction.setGravity(Gravity.START);
+                "TURN ON IN PHONE SETTINGS:\n" +
+                "Settings > Accessibility > LiveApp Remote Control > ON",
+                14, WHITE);
+        instruction.setTypeface(null, Typeface.BOLD);
         instruction.setLineSpacing(dp(4), 1f);
         assistanceCard.addView(instruction,
                 new LinearLayout.LayoutParams(-1, -2));
@@ -340,7 +332,7 @@ public class MainActivity extends Activity {
                         shareButton.setEnabled(true);
                         shareButton.setAlpha(1f);
 
-                        statusText.setText("Controller approved");
+                        statusText.setText("Controller connected");
 
                     } else {
 
@@ -415,7 +407,6 @@ public class MainActivity extends Activity {
 
         approvedControllerUid = null;
         waitingForApproval = false;
-        approvalDialogOpen = false;
         sharingStarted = false;
 
         roomRef = database.child("rooms").child(roomId);
@@ -497,21 +488,13 @@ public class MainActivity extends Activity {
                     DataSnapshot snapshot,
                     String previousChildName) {
 
-                if (!waitingForApproval
-                        || approvalDialogOpen
-                        || sharingStarted) return;
+                if (!waitingForApproval || sharingStarted) return;
 
                 String controllerUid = snapshot.getKey();
-
-                String requestStatus =
-                        snapshot.child("status").getValue(String.class);
-
                 if (controllerUid == null || controllerUid.isEmpty()) return;
 
-                if (requestStatus != null
-                        && !"pending".equals(requestStatus)) return;
-
-                askForApproval(controllerUid);
+                waitingForApproval = false;
+                approveController(controllerUid);
             }
 
             @Override
@@ -539,35 +522,6 @@ public class MainActivity extends Activity {
         requests.addChildEventListener(requestListener);
     }
 
-    private void askForApproval(String controllerUid) {
-
-        if (approvalDialogOpen || !waitingForApproval) return;
-
-        approvalDialogOpen = true;
-        waitingForApproval = false;
-
-        new AlertDialog.Builder(this)
-                .setTitle("Controller wants to connect")
-                .setMessage(
-                        "A device is requesting access to your LiveApp session. " +
-                        "Only approve if you recognise this connection.")
-                .setPositiveButton("Approve", (dialog, which) -> {
-                    approvalDialogOpen = false;
-                    approveController(controllerUid);
-                })
-                .setNegativeButton("Reject", (dialog, which) -> {
-                    approvalDialogOpen = false;
-                    waitingForApproval = true;
-                    statusText.setText("Request rejected");
-                })
-                .setOnCancelListener(dialog -> {
-                    approvalDialogOpen = false;
-                    waitingForApproval = true;
-                })
-                .setCancelable(true)
-                .show();
-    }
-
     private void approveController(String controllerUid) {
 
         if (roomRef == null) return;
@@ -581,13 +535,13 @@ public class MainActivity extends Activity {
         roomRef.child("meta")
                 .updateChildren(updates)
                 .addOnSuccessListener(unused -> {
-                    statusText.setText("Controller approved");
+                    statusText.setText("Controller auto-connected");
                     requestScreenCapture();
                 })
                 .addOnFailureListener(error -> {
                     android.util.Log.e(TAG,
-                            "Approval failed", error);
-                    resetApproval("Approval failed");
+                            "Auto-connect update failed", error);
+                    resetApproval("Connection failed");
                 });
     }
 
@@ -599,7 +553,7 @@ public class MainActivity extends Activity {
         }
 
         if (approvedControllerUid == null) {
-            statusText.setText("Approval required");
+            statusText.setText("Controller required");
             return;
         }
 
@@ -741,7 +695,6 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
 
         waitingForApproval = false;
-        approvalDialogOpen = false;
 
         removeRequestListener();
 
