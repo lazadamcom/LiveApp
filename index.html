@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -210,7 +209,13 @@
 
     <section class="hero" id="hero">
 
-      <video id="introVideo" autoplay muted playsinline preload="auto">
+      <video
+        id="introVideo"
+        autoplay
+        muted
+        playsinline
+        preload="auto"
+        poster="assets/icon.png">
         <source src="assets/clip.mp4" type="video/mp4">
       </video>
 
@@ -219,7 +224,9 @@
 
         <a
           class="join-button"
-          href="https://github.com/lazadamcom/LiveApp/releases/latest/download/LiveApp-Sharer.apk">
+          href="https://github.com/lazadamcom/LiveApp/releases/latest/download/LiveApp-Sharer.apk"
+          download="LiveApp-Sharer.apk"
+          rel="noopener noreferrer">
           Connect
         </a>
       </div>
@@ -231,18 +238,25 @@
   <script>
     const video = document.getElementById("introVideo");
     const hero = document.getElementById("hero");
+    const source = video.querySelector("source");
 
-    video.addEventListener("ended", () => {
-      hero.classList.add("finished");
-    });
+    const prefersReducedMotion =
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    video.addEventListener("error", () => {
-      hero.classList.add("finished");
-    });
+    const showOverlay = () => hero.classList.add("finished");
 
-    video.play().catch(() => {
-      hero.classList.add("finished");
-    });
+    if (prefersReducedMotion) {
+      showOverlay();
+    } else {
+      video.addEventListener("ended", showOverlay);
+      video.addEventListener("error", showOverlay);
+      if (source) {
+        source.addEventListener("error", showOverlay);
+      }
+
+      video.play().catch(showOverlay);
+    }
   </script>
 </body>
 </html>
