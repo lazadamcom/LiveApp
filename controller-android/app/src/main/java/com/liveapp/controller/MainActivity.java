@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
 
     private static final String TAG = "LiveAppController";
     private static final long DISCONNECT_GRACE_MS = 5000;
+    private static final long AUTO_RECOVERY_INTERVAL_MS = 3000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -79,6 +80,7 @@ public class MainActivity extends Activity {
     private ValueEventListener metaListener;
     private ValueEventListener offerListener;
     private ChildEventListener candidateListener;
+    private ValueEventListener connectedListener;
 
     private PeerConnectionFactory factory;
     private PeerConnection peerConnection;
@@ -112,14 +114,44 @@ public class MainActivity extends Activity {
     private boolean answerCreated = false;
     private boolean rendererInitialized = false;
     private boolean disconnecting = false;
+    private boolean autoRecoveryScheduled = false;
 
     private String roomId;
     private String activeUid;
     private String activeSessionId;
+    private String lastAppliedOfferSdp;
 
     private final Runnable disconnectStatusRunnable = () -> {
         if (!disconnecting && connectionStarted && !iceConnected) {
             setStatus("Connection interrupted. Waiting for Sharer recovery...");
+        }
+    };
+
+    private final Runnable autoRecoveryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            autoRecoveryScheduled = false;
+            if (disconnecting || roomRef == null || activeUid == null || roomId == null) {
+                return;
+            }
+            if (iceConnected && videoReady) {
+                return;
+            }
+
+            if (peerConnection != null) {
+                try {
+                    peerConnection.restartIce();
+                } catch (Exception ignored) {
+                }
+            }
+
+            reassertJoinRequest();
+
+            if (activeSessionId != null) {
+                reattachSignalingListeners();
+            }
+
+            scheduleAutoRecovery();
         }
     };
 
@@ -145,6 +177,8 @@ public class MainActivity extends Activity {
             return;
         }
 
+        attachConnectionStateListener();
+
         auth.signInAnonymously()
                 .addOnSuccessListener(result -> {
                     activeUid = result.getUser().getUid();
@@ -155,6 +189,48 @@ public class MainActivity extends Activity {
                     setStatus("Authentication failed");
                     Log.e(TAG, "Firebase authentication failed", error);
                 });
+    }
+
+    private void attachConnectionStateListener() {
+        if (connectedListener != null) return;
+        connectedListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(DataSnapshot snapshot) {
+                Boolean connected = snapshot.getValue(Boolean.class);
+                if (Boolean.TRUE.equals(connected) && !disconnecting && roomRef != null && activeUid != null) {
+                    reassertJoinRequest();
+                    if (connectionStarted && !iceConnected) {
+                        handler.removeCallbacks(autoRecoveryRunnable);
+                        autoRecoveryScheduled = false;
+                        handler.post(autoRecoveryRunnable);
+                    }
+                }
+            }
+
+            @Override
+            public void onCancelled(DatabaseError error) {}
+        };
+        database.getRoot().child(".info/connected").addValueEventListener(connectedListener);
+    }
+
+    private void scheduleAutoRecovery() {
+        if (disconnecting || autoRecoveryScheduled || roomRef == null) return;
+        autoRecoveryScheduled = true;
+        handler.postDelayed(autoRecoveryRunnable, AUTO_RECOVERY_INTERVAL_MS);
+    }
+
+    private void cancelAutoRecovery() {
+        autoRecoveryScheduled = false;
+        handler.removeCallbacks(autoRecoveryRunnable);
+        handler.removeCallbacks(disconnectStatusRunnable);
+    }
+
+    private void reassertJoinRequest() {
+        if (roomId == null || activeUid == null) return;
+        database.child("joinRequests")
+                .child(roomId)
+                .child(activeUid)
+                .setValue(new RequestData(System.currentTimeMillis(), "auto"));
     }
 
     private void buildInterface() {
@@ -429,6 +505,7 @@ public class MainActivity extends Activity {
         }
 
         disconnecting = false;
+        lastAppliedOfferSdp = null;
         connectButton.setEnabled(false);
         disconnectButton.setEnabled(true);
         setStatus("Auto-connecting to Sharer...");
@@ -466,6 +543,11 @@ public class MainActivity extends Activity {
     private void listenForApproval() {
         if (roomRef == null) return;
 
+        if (metaListener != null) {
+            roomRef.child("meta").removeEventListener(metaListener);
+            metaListener = null;
+        }
+
         metaListener = new ValueEventListener() {
             @Override
             public void onDataChange(DataSnapshot snapshot) {
@@ -474,6 +556,7 @@ public class MainActivity extends Activity {
                 if (!snapshot.exists()) {
                     Log.w(TAG, "meta missing for roomId=" + roomId + ", uid=" + activeUid);
                     setStatus("Waiting for Sharer session...");
+                    scheduleAutoRecovery();
                     return;
                 }
 
@@ -493,12 +576,17 @@ public class MainActivity extends Activity {
                         startPeerConnection();
                     } else if (!sessionId.equals(activeSessionId)) {
                         cleanupPeerConnection();
+                        lastAppliedOfferSdp = null;
                         activeSessionId = sessionId;
                         connectionStarted = true;
+                        setStatus("Sharer session updated. Reconnecting...");
                         startPeerConnection();
+                    } else if (!iceConnected) {
+                        scheduleAutoRecovery();
                     }
                 } else if ("waiting".equals(status)) {
                     setStatus("Waiting for Sharer...");
+                    reassertJoinRequest();
                 } else if ("rejected".equals(status)) {
                     setStatus("Connection request rejected.");
                     resetSession();
@@ -508,8 +596,8 @@ public class MainActivity extends Activity {
             @Override
             public void onCancelled(DatabaseError error) {
                 Log.e(TAG, "Approval listener failed", error.toException());
-                setStatus("Approval check failed.");
-                resetSession();
+                setStatus("Approval check interrupted. Retrying...");
+                scheduleAutoRecovery();
             }
         };
 
@@ -578,7 +666,7 @@ public class MainActivity extends Activity {
                                     || state == PeerConnection.IceConnectionState.COMPLETED;
 
                             if (iceConnected) {
-                                handler.removeCallbacks(disconnectStatusRunnable);
+                                cancelAutoRecovery();
                                 if (videoReady) {
                                     setFullscreenMode(true);
                                 }
@@ -589,13 +677,18 @@ public class MainActivity extends Activity {
                                 setStatus("Connection interrupted. Waiting for recovery...");
                                 handler.removeCallbacks(disconnectStatusRunnable);
                                 handler.postDelayed(disconnectStatusRunnable, DISCONNECT_GRACE_MS);
+                                scheduleAutoRecovery();
                             } else if (state == PeerConnection.IceConnectionState.FAILED) {
                                 setFullscreenMode(false);
-                                setStatus("Connection failed. Waiting for Sharer to restart...");
+                                setStatus("Reconnecting to Sharer...");
                                 handler.removeCallbacks(disconnectStatusRunnable);
+                                handler.removeCallbacks(autoRecoveryRunnable);
+                                autoRecoveryScheduled = false;
+                                handler.post(autoRecoveryRunnable);
                             } else if (state == PeerConnection.IceConnectionState.CLOSED) {
                                 setFullscreenMode(false);
-                                setStatus("Connection closed.");
+                                setStatus("Reconnecting to Sharer...");
+                                scheduleAutoRecovery();
                             }
                         });
                     }
@@ -667,9 +760,23 @@ public class MainActivity extends Activity {
 
         if (peerConnection == null) {
             setStatus("Could not create WebRTC connection.");
+            scheduleAutoRecovery();
             return;
         }
 
+        reattachSignalingListeners();
+    }
+
+    private void reattachSignalingListeners() {
+        if (roomRef == null) return;
+        if (offerListener != null) {
+            roomRef.child("offer").removeEventListener(offerListener);
+            offerListener = null;
+        }
+        if (candidateListener != null) {
+            roomRef.child("ownerCandidates").removeEventListener(candidateListener);
+            candidateListener = null;
+        }
         listenForOwnerCandidates();
         listenForOffer();
     }
@@ -683,18 +790,29 @@ public class MainActivity extends Activity {
                 if (!snapshot.exists()
                         || peerConnection == null
                         || disconnecting
-                        || offerProcessing
-                        || remoteDescriptionSet) {
+                        || offerProcessing) {
                     return;
                 }
 
                 String offerSession = snapshot.child("sessionId").getValue(String.class);
                 if (offerSession != null && !offerSession.trim().isEmpty()) {
+                    if (activeSessionId != null && !activeSessionId.equals(offerSession)) {
+                        lastAppliedOfferSdp = null;
+                        cleanupPeerConnection();
+                        activeSessionId = offerSession;
+                        connectionStarted = true;
+                        startPeerConnection();
+                        return;
+                    }
                     activeSessionId = offerSession;
                 }
 
                 String sdp = snapshot.child("sdp").getValue(String.class);
                 if (sdp == null) return;
+
+                if (remoteDescriptionSet && sdp.equals(lastAppliedOfferSdp)) {
+                    return;
+                }
 
                 offerProcessing = true;
                 PeerConnection pc = peerConnection;
@@ -704,6 +822,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onSetSuccess() {
                         if (disconnecting || peerConnection != pc) return;
+                        lastAppliedOfferSdp = sdp;
                         remoteDescriptionSet = true;
                         flushCandidates();
                         createAnswer();
@@ -719,7 +838,8 @@ public class MainActivity extends Activity {
 
             @Override
             public void onCancelled(DatabaseError error) {
-                setStatus("Offer listener failed.");
+                setStatus("Offer listener interrupted. Retrying...");
+                scheduleAutoRecovery();
             }
         };
 
@@ -806,7 +926,8 @@ public class MainActivity extends Activity {
 
             @Override
             public void onCancelled(DatabaseError error) {
-                setStatus("ICE listener failed.");
+                setStatus("ICE listener interrupted. Retrying...");
+                scheduleAutoRecovery();
             }
         };
 
@@ -833,7 +954,7 @@ public class MainActivity extends Activity {
     }
 
     private void cleanupPeerConnection() {
-        handler.removeCallbacks(disconnectStatusRunnable);
+        cancelAutoRecovery();
 
         DatabaseReference currentRoom = roomRef;
         if (currentRoom != null) {
@@ -884,6 +1005,7 @@ public class MainActivity extends Activity {
     }
 
     private void cleanupConnection() {
+        cancelAutoRecovery();
         if (roomRef != null && metaListener != null) {
             roomRef.child("meta").removeEventListener(metaListener);
             metaListener = null;
@@ -893,6 +1015,7 @@ public class MainActivity extends Activity {
 
     private void disconnect() {
         disconnecting = true;
+        cancelAutoRecovery();
         setFullscreenMode(false);
         cleanupConnection();
 
@@ -911,6 +1034,7 @@ public class MainActivity extends Activity {
 
     private void resetSession() {
         disconnecting = true;
+        cancelAutoRecovery();
         setFullscreenMode(false);
         cleanupConnection();
 
@@ -930,6 +1054,7 @@ public class MainActivity extends Activity {
         roomId = null;
         roomRef = null;
         activeSessionId = null;
+        lastAppliedOfferSdp = null;
 
         connectionStarted = false;
         remoteDescriptionSet = false;
@@ -953,6 +1078,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         disconnecting = true;
+        cancelAutoRecovery();
+        if (database != null && connectedListener != null) {
+            database.getRoot().child(".info/connected").removeEventListener(connectedListener);
+            connectedListener = null;
+        }
         cleanupConnection();
 
         if (videoRenderer != null && rendererInitialized) {
