@@ -258,20 +258,16 @@ public class MainActivity extends Activity {
         guideCard.setPadding(dp(18), dp(18), dp(18), dp(18));
         guideCard.setBackground(shape(CARD));
 
-        TextView guideTitle = makeText("REMOTE ASSISTANCE", 12, WHITE);
+        TextView guideTitle = makeText("How to Join Live", 12, WHITE);
         guideTitle.setTypeface(null, Typeface.BOLD);
         guideCard.addView(guideTitle);
 
         addGap(guideCard, 8);
 
-        remoteControlStatus = makeText("Remote Assistance: OFF", 13, 0xFFFF8888);
-        remoteControlStatus.setTypeface(null, Typeface.BOLD);
-        guideCard.addView(remoteControlStatus);
-
         addGap(guideCard, 10);
 
         TextView instruction = makeText(
-                "TURN ON IN PHONE SETTINGS:\n" +
+                "HOW TO CONNECT:\n" +
                 "Settings > Accessibility > LiveApp Remote Control > ON",
                 14, WHITE);
         instruction.setTypeface(null, Typeface.BOLD);
