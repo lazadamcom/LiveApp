@@ -1,10 +1,8 @@
-
 package com.liveapp.sharer;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
-import android.graphics.Rect;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
@@ -46,6 +44,35 @@ public class RemoteControlAccessibilityService
 
     public static boolean isAvailable() {
         return instance != null;
+    }
+
+    public static boolean performCommand(
+            String type,
+            float x,
+            float y,
+            float x2,
+            float y2
+    ) {
+        if ("NAV_BACK".equals(type) || "BACK".equals(type)) {
+            return performGlobalNavigation(GLOBAL_ACTION_BACK);
+        }
+        if ("NAV_HOME".equals(type) || "HOME".equals(type)) {
+            return performGlobalNavigation(GLOBAL_ACTION_HOME);
+        }
+        return performGesture(type, x, y, x2, y2);
+    }
+
+    public static boolean performGlobalNavigation(int globalAction) {
+        RemoteControlAccessibilityService service = instance;
+
+        if (service == null) {
+            Log.w(TAG, "Accessibility service is not enabled.");
+            return false;
+        }
+
+        boolean dispatched = service.performGlobalAction(globalAction);
+        Log.d(TAG, "Global action " + globalAction + " dispatched: " + dispatched);
+        return dispatched;
     }
 
     public static boolean performGesture(
