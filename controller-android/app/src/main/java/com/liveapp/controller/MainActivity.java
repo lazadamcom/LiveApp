@@ -95,6 +95,13 @@ public class MainActivity extends Activity {
     private final VideoSink sizeObserver = frame -> {
         remoteVideoWidth = frame.getRotatedWidth();
         remoteVideoHeight = frame.getRotatedHeight();
+        if (!videoReady && remoteVideoWidth > 0 && remoteVideoHeight > 0) {
+            videoReady = true;
+            if (iceConnected) {
+                setFullscreenMode(true);
+                setStatus("Connected. Receiving Sharer's screen.");
+            }
+        }
     };
 
     private final List<IceCandidate> pendingCandidates = new ArrayList<>();
@@ -638,6 +645,7 @@ public class MainActivity extends Activity {
                             VideoTrack receivedTrack = (VideoTrack) track;
                             runOnUiThread(() -> {
                                 if (disconnecting || peerConnection == null) return;
+                                if (remoteVideoTrack == receivedTrack) return;
 
                                 if (remoteVideoTrack != null) {
                                     remoteVideoTrack.removeSink(videoRenderer);
@@ -650,10 +658,6 @@ public class MainActivity extends Activity {
 
                                 remoteVideoTrack.addSink(videoRenderer);
                                 remoteVideoTrack.addSink(sizeObserver);
-
-                                videoReady = true;
-                                setFullscreenMode(true);
-                                setStatus("Connected. Receiving Sharer's screen.");
                             });
                         }
                     }
@@ -684,8 +688,8 @@ public class MainActivity extends Activity {
                 }
 
                 String offerSession = snapshot.child("sessionId").getValue(String.class);
-                if (offerSession != null && !activeSessionId.equals(offerSession)) {
-                    return;
+                if (offerSession != null && !offerSession.trim().isEmpty()) {
+                    activeSessionId = offerSession;
                 }
 
                 String sdp = snapshot.child("sdp").getValue(String.class);
@@ -767,7 +771,11 @@ public class MainActivity extends Activity {
                 if (disconnecting || peerConnection == null) return;
 
                 String candidateSession = snapshot.child("sessionId").getValue(String.class);
-                if (candidateSession != null && !activeSessionId.equals(candidateSession)) return;
+                if (candidateSession != null
+                        && activeSessionId != null
+                        && !activeSessionId.equals(candidateSession)) {
+                    return;
+                }
 
                 String mid = snapshot.child("mid").getValue(String.class);
                 String candidate = snapshot.child("candidate").getValue(String.class);
