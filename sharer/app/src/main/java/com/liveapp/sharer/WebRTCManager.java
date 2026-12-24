@@ -1,4 +1,3 @@
-
 package com.liveapp.sharer;
 
 import android.content.Context;
@@ -38,6 +37,7 @@ public class WebRTCManager {
     private volatile boolean remoteDescriptionSet = false;
     private volatile boolean stopping = false;
     private volatile boolean projectionStopped = false;
+    private String lastAppliedAnswerSdp = null;
 
     public void setSignalingListener(SignalingListener listener) {
         signalingListener = listener;
@@ -48,6 +48,7 @@ public class WebRTCManager {
         stopping = false;
         projectionStopped = false;
         remoteDescriptionSet = false;
+        lastAppliedAnswerSdp = null;
 
         Context appContext = context.getApplicationContext();
 
@@ -90,13 +91,9 @@ public class WebRTCManager {
                             Log.d(TAG, "MediaProjection stopped");
                             projectionStopped = true;
 
-                            SignalingListener listener =
-                                    signalingListener;
-
+                            SignalingListener listener = signalingListener;
                             if (listener != null) {
-                                listener.onConnectionState(
-                                        "SCREEN_CAPTURE_STOPPED"
-                                );
+                                listener.onConnectionState("SCREEN_CAPTURE_STOPPED");
                             }
                         }
                     }
@@ -108,8 +105,7 @@ public class WebRTCManager {
                     videoSource.getCapturerObserver()
             );
 
-            DisplayMetrics metrics =
-                    appContext.getResources().getDisplayMetrics();
+            DisplayMetrics metrics = appContext.getResources().getDisplayMetrics();
 
             int width = metrics.widthPixels;
             int height = metrics.heightPixels;
@@ -118,16 +114,10 @@ public class WebRTCManager {
             height -= height % 2;
 
             if (width <= 0 || height <= 0) {
-                throw new IllegalStateException(
-                        "Invalid screen dimensions"
-                );
+                throw new IllegalStateException("Invalid screen dimensions");
             }
 
-            videoTrack = factory.createVideoTrack(
-                    "LiveAppScreen",
-                    videoSource
-            );
-
+            videoTrack = factory.createVideoTrack("LiveAppScreen", videoSource);
             videoTrack.setEnabled(true);
 
             screenCapturer.startCapture(width, height, 15);
@@ -138,42 +128,31 @@ public class WebRTCManager {
             Log.e(TAG, "Screen capture startup failed", e);
             stopCapture();
 
-            throw new IllegalStateException(
-                    "Could not start screen sharing",
-                    e
-            );
+            throw new IllegalStateException("Could not start screen sharing", e);
         }
     }
 
     private void createPeerConnection() {
 
         if (factory == null || videoTrack == null || stopping) {
-            throw new IllegalStateException(
-                    "WebRTC is not ready"
-            );
+            throw new IllegalStateException("WebRTC is not ready");
         }
 
-        String turnUsername =
-                BuildConfig.METERED_TURN_USERNAME;
-
-        String turnPassword =
-                BuildConfig.METERED_TURN_CREDENTIAL;
+        String turnUsername = BuildConfig.METERED_TURN_USERNAME;
+        String turnPassword = BuildConfig.METERED_TURN_CREDENTIAL;
 
         if (turnUsername == null || turnUsername.trim().isEmpty()
                 || turnPassword == null || turnPassword.trim().isEmpty()) {
-
             throw new IllegalStateException(
                     "TURN credentials are missing. Check GitHub Actions secrets."
             );
         }
 
-        List<PeerConnection.IceServer> iceServers =
-                new ArrayList<>();
+        List<PeerConnection.IceServer> iceServers = new ArrayList<>();
 
         iceServers.add(
-                PeerConnection.IceServer.builder(
-                        "stun:stun.relay.metered.ca:80"
-                ).createIceServer()
+                PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80")
+                        .createIceServer()
         );
 
         String[] turnUrls = {
@@ -200,42 +179,32 @@ public class WebRTCManager {
                 new PeerConnection.Observer() {
 
                     @Override
-                    public void onSignalingChange(
-                            PeerConnection.SignalingState state) {
+                    public void onSignalingChange(PeerConnection.SignalingState state) {
                         Log.d(TAG, "Signaling: " + state);
                     }
 
                     @Override
-                    public void onIceConnectionChange(
-                            PeerConnection.IceConnectionState state) {
-
+                    public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
                         Log.d(TAG, "ICE: " + state);
 
-                        SignalingListener listener =
-                                signalingListener;
-
+                        SignalingListener listener = signalingListener;
                         if (listener != null && !stopping) {
                             listener.onConnectionState(state.toString());
                         }
                     }
 
                     @Override
-                    public void onIceConnectionReceivingChange(
-                            boolean receiving) {
+                    public void onIceConnectionReceivingChange(boolean receiving) {
                     }
 
                     @Override
-                    public void onIceGatheringChange(
-                            PeerConnection.IceGatheringState state) {
+                    public void onIceGatheringChange(PeerConnection.IceGatheringState state) {
                         Log.d(TAG, "ICE gathering: " + state);
                     }
 
                     @Override
                     public void onIceCandidate(IceCandidate candidate) {
-
-                        SignalingListener listener =
-                                signalingListener;
-
+                        SignalingListener listener = signalingListener;
                         if (listener != null && !stopping) {
                             listener.onLocalIceCandidate(
                                     candidate.sdpMid,
@@ -246,8 +215,7 @@ public class WebRTCManager {
                     }
 
                     @Override
-                    public void onIceCandidatesRemoved(
-                            IceCandidate[] candidates) {
+                    public void onIceCandidatesRemoved(IceCandidate[] candidates) {
                     }
 
                     @Override
@@ -267,17 +235,13 @@ public class WebRTCManager {
                     }
 
                     @Override
-                    public void onAddTrack(
-                            RtpReceiver receiver,
-                            MediaStream[] streams) {
+                    public void onAddTrack(RtpReceiver receiver, MediaStream[] streams) {
                     }
                 }
         );
 
         if (peerConnection == null) {
-            throw new IllegalStateException(
-                    "Could not create WebRTC connection"
-            );
+            throw new IllegalStateException("Could not create WebRTC connection");
         }
 
         peerConnection.addTrack(
@@ -291,7 +255,7 @@ public class WebRTCManager {
     public synchronized void restartPeerConnection() {
 
         if (stopping || factory == null || videoTrack == null
-                || projectionStopped) {
+                || screenCapturer == null || projectionStopped) {
             Log.w(TAG, "Cannot restart WebRTC: capture is unavailable.");
             return;
         }
@@ -299,6 +263,7 @@ public class WebRTCManager {
         Log.d(TAG, "Restarting WebRTC peer connection.");
 
         remoteDescriptionSet = false;
+        lastAppliedAnswerSdp = null;
 
         synchronized (pendingRemoteCandidates) {
             pendingRemoteCandidates.clear();
@@ -311,19 +276,16 @@ public class WebRTCManager {
             } catch (Exception e) {
                 Log.e(TAG, "Old peer cleanup failed", e);
             }
-
             peerConnection = null;
         }
 
         try {
             createPeerConnection();
             createOffer();
-
         } catch (Exception e) {
             Log.e(TAG, "WebRTC reconnection failed", e);
 
             SignalingListener listener = signalingListener;
-
             if (listener != null) {
                 listener.onConnectionState("RECONNECT_FAILED");
             }
@@ -333,15 +295,12 @@ public class WebRTCManager {
     public void createOffer() {
 
         PeerConnection pc = peerConnection;
-
         if (pc == null || stopping) return;
 
         pc.createOffer(new SimpleSdpObserver() {
 
             @Override
-            public void onCreateSuccess(
-                    SessionDescription description) {
-
+            public void onCreateSuccess(SessionDescription description) {
                 if (stopping || peerConnection != pc) return;
 
                 pc.setLocalDescription(
@@ -349,28 +308,19 @@ public class WebRTCManager {
 
                             @Override
                             public void onSetSuccess() {
-
-                                if (stopping || peerConnection != pc) {
-                                    return;
-                                }
+                                if (stopping || peerConnection != pc) return;
 
                                 Log.d(TAG, "Local offer ready");
 
-                                SignalingListener listener =
-                                        signalingListener;
-
+                                SignalingListener listener = signalingListener;
                                 if (listener != null) {
-                                    listener.onLocalDescription(
-                                            "offer",
-                                            description.description
-                                    );
+                                    listener.onLocalDescription("offer", description.description);
                                 }
                             }
 
                             @Override
                             public void onSetFailure(String error) {
-                                Log.e(TAG,
-                                        "Local offer failed: " + error);
+                                Log.e(TAG, "Local offer failed: " + error);
                             }
                         },
                         description
@@ -387,9 +337,11 @@ public class WebRTCManager {
 
     public void acceptAnswer(String sdp) {
 
-        PeerConnection pc = peerConnection;
+        if (sdp == null || sdp.trim().isEmpty()) return;
 
+        PeerConnection pc = peerConnection;
         if (pc == null || stopping || remoteDescriptionSet) return;
+        if (sdp.equals(lastAppliedAnswerSdp)) return;
 
         SessionDescription answer = new SessionDescription(
                 SessionDescription.Type.ANSWER,
@@ -401,9 +353,9 @@ public class WebRTCManager {
 
                     @Override
                     public void onSetSuccess() {
-
                         if (stopping || peerConnection != pc) return;
 
+                        lastAppliedAnswerSdp = sdp;
                         remoteDescriptionSet = true;
                         flushRemoteCandidates();
 
@@ -412,28 +364,21 @@ public class WebRTCManager {
 
                     @Override
                     public void onSetFailure(String error) {
-                        Log.e(TAG,
-                                "Remote answer failed: " + error);
+                        Log.e(TAG, "Remote answer failed: " + error);
                     }
                 },
                 answer
         );
     }
 
-    public void addRemoteIceCandidate(
-            String mid,
-            int line,
-            String candidate) {
+    public void addRemoteIceCandidate(String mid, int line, String candidate) {
 
         if (stopping) return;
 
-        IceCandidate iceCandidate =
-                new IceCandidate(mid, line, candidate);
-
+        IceCandidate iceCandidate = new IceCandidate(mid, line, candidate);
         PeerConnection pc = peerConnection;
 
         synchronized (pendingRemoteCandidates) {
-
             if (pc == null || !remoteDescriptionSet) {
                 pendingRemoteCandidates.add(iceCandidate);
                 Log.d(TAG, "Remote ICE candidate queued");
@@ -442,7 +387,6 @@ public class WebRTCManager {
         }
 
         boolean added = pc.addIceCandidate(iceCandidate);
-
         if (!added) {
             Log.w(TAG, "Could not add remote ICE candidate");
         }
@@ -451,29 +395,22 @@ public class WebRTCManager {
     private void flushRemoteCandidates() {
 
         PeerConnection pc = peerConnection;
-
-        if (pc == null || !remoteDescriptionSet || stopping) {
-            return;
-        }
+        if (pc == null || !remoteDescriptionSet || stopping) return;
 
         List<IceCandidate> candidates;
-
         synchronized (pendingRemoteCandidates) {
             candidates = new ArrayList<>(pendingRemoteCandidates);
             pendingRemoteCandidates.clear();
         }
 
         int applied = 0;
-
         for (IceCandidate candidate : candidates) {
             if (pc.addIceCandidate(candidate)) {
                 applied++;
             }
         }
 
-        Log.d(TAG,
-                "Applied queued ICE candidates: "
-                        + applied + "/" + candidates.size());
+        Log.d(TAG, "Applied queued ICE candidates: " + applied + "/" + candidates.size());
     }
 
     public VideoTrack getVideoTrack() {
@@ -484,13 +421,13 @@ public class WebRTCManager {
         stopCaptureInternal(true);
     }
 
-    private synchronized void stopCaptureInternal(
-            boolean stopScreenCapturer) {
+    private synchronized void stopCaptureInternal(boolean stopScreenCapturer) {
 
         if (stopping) return;
 
         stopping = true;
         remoteDescriptionSet = false;
+        lastAppliedAnswerSdp = null;
 
         synchronized (pendingRemoteCandidates) {
             pendingRemoteCandidates.clear();
@@ -503,7 +440,6 @@ public class WebRTCManager {
             } catch (Exception e) {
                 Log.e(TAG, "Peer cleanup failed", e);
             }
-
             peerConnection = null;
         }
 
@@ -512,13 +448,10 @@ public class WebRTCManager {
                 if (stopScreenCapturer && !projectionStopped) {
                     screenCapturer.stopCapture();
                 }
-
                 screenCapturer.dispose();
-
             } catch (Exception e) {
                 Log.e(TAG, "Screen capturer cleanup failed", e);
             }
-
             screenCapturer = null;
         }
 
