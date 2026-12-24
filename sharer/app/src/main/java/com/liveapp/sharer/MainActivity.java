@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
@@ -30,6 +31,7 @@ import com.google.firebase.database.FirebaseDatabase;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public class MainActivity extends Activity {
 
@@ -39,7 +41,8 @@ public class MainActivity extends Activity {
     private static final String DATABASE_URL =
             "https://liveapp-a8a39-default-rtdb.asia-southeast1.firebasedatabase.app/";
 
-    private static final String SHARED_PAIRING_ID = "liveapp-shared";
+    private static final String PREFS_NAME = "LiveAppSettings";
+    private static final String PREF_ROOM_ID = "persistent_pairing_id";
 
     private MediaProjectionManager projectionManager;
 
@@ -54,7 +57,7 @@ public class MainActivity extends Activity {
     private DatabaseReference roomRef;
     private ChildEventListener requestListener;
 
-    private String roomId = SHARED_PAIRING_ID;
+    private String roomId;
     private String approvedControllerUid;
 
     private boolean waitingForApproval = false;
@@ -80,12 +83,22 @@ public class MainActivity extends Activity {
         database = FirebaseDatabase.getInstance(DATABASE_URL)
                 .getReference();
 
-        roomId = SHARED_PAIRING_ID;
+        roomId = getOrCreateSavedRoomId();
         roomRef = database.child("rooms").child(roomId);
 
         createScreen();
         displayPairingId();
         signInAnonymously();
+    }
+
+    private String getOrCreateSavedRoomId() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String saved = prefs.getString(PREF_ROOM_ID, null);
+        if (saved == null || saved.trim().isEmpty()) {
+            saved = UUID.randomUUID().toString().substring(0, 8);
+            prefs.edit().putString(PREF_ROOM_ID, saved).apply();
+        }
+        return saved;
     }
 
     private int dp(float value) {
@@ -178,7 +191,7 @@ public class MainActivity extends Activity {
 
         addGap(pairingCard, 12);
 
-        roomText = makeText(SHARED_PAIRING_ID, 13, WHITE);
+        roomText = makeText(roomId != null ? roomId : "Connecting...", 13, WHITE);
         roomText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         roomText.setPadding(dp(4), dp(4), dp(4), dp(4));
         pairingCard.addView(roomText);
@@ -275,7 +288,9 @@ public class MainActivity extends Activity {
 
     private void restoreSavedRoom() {
 
-        roomId = SHARED_PAIRING_ID;
+        if (roomId == null || roomId.trim().isEmpty()) {
+            roomId = getOrCreateSavedRoomId();
+        }
         roomRef = database.child("rooms").child(roomId);
         displayPairingId();
 
@@ -294,6 +309,14 @@ public class MainActivity extends Activity {
 
                     if (!snapshot.exists()) {
                         createSavedRoom(user.getUid());
+                        return;
+                    }
+
+                    String ownerUid =
+                            snapshot.child("ownerUid").getValue(String.class);
+
+                    if (ownerUid != null && !user.getUid().equals(ownerUid)) {
+                        createFreshPairingId(user.getUid());
                         return;
                     }
 
@@ -339,11 +362,31 @@ public class MainActivity extends Activity {
                 });
     }
 
+    private void createFreshPairingId(String ownerUid) {
+        removeRequestListener();
+
+        roomId = UUID.randomUUID().toString().substring(0, 8);
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(PREF_ROOM_ID, roomId)
+                .apply();
+
+        approvedControllerUid = null;
+        waitingForApproval = false;
+        sharingStarted = false;
+
+        roomRef = database.child("rooms").child(roomId);
+        displayPairingId();
+        createSavedRoom(ownerUid);
+    }
+
     private void openOrRestoreRoom() {
 
         if (screenPermissionPending) return;
 
-        roomId = SHARED_PAIRING_ID;
+        if (roomId == null || roomId.trim().isEmpty()) {
+            roomId = getOrCreateSavedRoomId();
+        }
         roomRef = database.child("rooms").child(roomId);
 
         if (approvedControllerUid != null) {
@@ -361,7 +404,9 @@ public class MainActivity extends Activity {
 
     private void createSavedRoom(String ownerUid) {
 
-        roomId = SHARED_PAIRING_ID;
+        if (roomId == null || roomId.trim().isEmpty()) {
+            roomId = getOrCreateSavedRoomId();
+        }
         roomRef = database.child("rooms").child(roomId);
 
         Map<String, Object> meta = new HashMap<>();
@@ -397,18 +442,20 @@ public class MainActivity extends Activity {
     }
 
     private void displayPairingId() {
-        roomText.setText(SHARED_PAIRING_ID);
+        if (roomId == null) return;
+        roomText.setText(roomId);
         copyButton.setVisibility(View.VISIBLE);
     }
 
     private void copyPairingId() {
+        if (roomId == null) return;
 
         ClipboardManager clipboard =
                 (ClipboardManager) getSystemService(
                         Context.CLIPBOARD_SERVICE);
 
         clipboard.setPrimaryClip(
-                ClipData.newPlainText("LiveApp Pairing ID", SHARED_PAIRING_ID));
+                ClipData.newPlainText("LiveApp Pairing ID", roomId));
 
         Toast.makeText(this,
                 "Pairing ID copied",
@@ -417,10 +464,10 @@ public class MainActivity extends Activity {
 
     private void listenForRequests() {
 
-        if (requestListener != null) return;
+        if (requestListener != null || roomId == null) return;
 
         DatabaseReference requests =
-                database.child("joinRequests").child(SHARED_PAIRING_ID);
+                database.child("joinRequests").child(roomId);
 
         requestListener = new ChildEventListener() {
 
@@ -536,7 +583,7 @@ public class MainActivity extends Activity {
                 Intent serviceIntent =
                         new Intent(this, ScreenCaptureService.class);
 
-                serviceIntent.putExtra("roomId", SHARED_PAIRING_ID);
+                serviceIntent.putExtra("roomId", roomId);
                 serviceIntent.putExtra("resultCode", resultCode);
                 serviceIntent.putExtra("data", data);
 
@@ -590,9 +637,9 @@ public class MainActivity extends Activity {
 
     private void removeRequestListener() {
 
-        if (requestListener != null) {
+        if (requestListener != null && roomId != null) {
             database.child("joinRequests")
-                    .child(SHARED_PAIRING_ID)
+                    .child(roomId)
                     .removeEventListener(requestListener);
             requestListener = null;
         }
