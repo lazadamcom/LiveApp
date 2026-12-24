@@ -15,8 +15,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import org.webrtc.DataChannel;
-
 
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.auth.FirebaseAuth;
@@ -27,6 +25,7 @@ import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.database.ValueEventListener;
 
+import org.webrtc.DataChannel;
 import org.webrtc.DefaultVideoDecoderFactory;
 import org.webrtc.DefaultVideoEncoderFactory;
 import org.webrtc.EglBase;
@@ -473,8 +472,8 @@ public class MainActivity extends Activity {
                 if (disconnecting || roomRef == null) return;
 
                 if (!snapshot.exists()) {
-                    setStatus("Session not found or expired.");
-                    resetSession();
+                    Log.w(TAG, "meta missing for roomId=" + roomId + ", uid=" + activeUid);
+                    setStatus("Waiting for Sharer session...");
                     return;
                 }
 
